@@ -66,11 +66,13 @@
 - [x] Compile shared peer-session protocol core into the Android identity module
 - [x] Add explicit Bouncy Castle provider injection for Ed25519/X25519 parsing, generation, and agreement without global provider registration
 - [x] Add native identity-provider adapters implementing the protocol signer/verifier interfaces
-- [ ] Validate Bouncy Castle X25519 behavior and identity key operations on API 23 and current Android devices\n- [x] Require three-message mutual transcript key confirmation before session packet encryption/decryption
+- [ ] Validate Bouncy Castle X25519 behavior and identity key operations on API 23 and current Android devices
+- [x] Require three-message mutual transcript key confirmation before session packet encryption/decryption
 - [x] Gate initiator activation on successful delivery of final key-confirmation acknowledgement
 - [ ] Integrate authenticated session state with Android Nearby connection lifecycle and native payload-success callback
 - [x] Add bounded process-local replay guard with monotonic expiry and fail-closed capacity handling
-- [ ] Add native handshake manager composing native identity signer/verifier, native author trust policy, durable replay guard, and clock\n- [ ] Add durable replay guard and handshake lifecycle/timeout policy
+- [x] Add native handshake manager composing native identity signer/verifier, native author trust policy, durable replay guard, and clock
+- [x] Add bounded pending/active session counts, timeout, cancellation, and teardown cleanup
 - [ ] Validate two-device handshake, rekey, disconnect, and message exchange
 - [ ] Integrate end-to-end encrypted direct messages with durable message storage
 
@@ -85,7 +87,8 @@
 ## Milestone 6 — Supabase gateway and campus identity
 - [ ] Implement authenticated enrollment and campus membership binding
 - [x] Verify pinned-server-signed campus author snapshots and cache them monotonically in SQLCipher in the TypeScript client
-- [x] Add native Kotlin v1 snapshot parsing, canonical-message reconstruction, pinned-key Ed25519 verification, and freshness checks\n- [x] Add encrypted native monotonic sequence/equivocation persistence and fail-closed author-trust policy
+- [x] Add native Kotlin v1 snapshot parsing, canonical-message reconstruction, pinned-key Ed25519 verification, and freshness checks
+- [x] Add encrypted native monotonic sequence/equivocation persistence and fail-closed author-trust policy
 - [x] Add native durable sequence/equivocation state and compose a native fail-closed author-trust policy
 - [x] Compose native author trust, signer/verifier, durable replay, clock, and handshake lifecycle in the Android identity module
 - [ ] Implement the server-side device-key registry, enrollment, rotation, revocation, and snapshot issuance
