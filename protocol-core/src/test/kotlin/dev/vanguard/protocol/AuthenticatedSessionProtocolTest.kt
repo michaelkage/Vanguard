@@ -100,6 +100,10 @@ class AuthenticatedSessionProtocolTest {
         val responseFrame = AuthenticatedSessionProtocol.encodeResponseFrame(accepted.response)
         val decodedResponse = AuthenticatedSessionProtocol.decodeResponseFrame(responseFrame)
         val session = pending.complete(decodedResponse, verifier, trusted)
+        val initiatorProof = session.createKeyConfirmation()
+        accepted.session.verifyPeerKeyConfirmation(initiatorProof)
+        val responderProof = accepted.session.createKeyConfirmation()
+        session.verifyPeerKeyConfirmation(responderProof)
 
         assertContentEquals(
             "codec verified".toByteArray(),
