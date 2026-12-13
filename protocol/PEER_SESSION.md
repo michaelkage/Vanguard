@@ -1,22 +1,32 @@
 # Authenticated peer-session reference v2
 
-Status: shared Kotlin protocol core, native Android handshake manager, durable native replay/clock state, and typed Expo API are implemented and CI compilation is pending/being validated. Nearby connection lifecycle integration and physical-device validation are not complete.
+Status: shared Kotlin protocol core, native Android handshake manager, native durable replay guard, persisted rollback-detecting clock, and typed Expo API are implemented. Nearby connection lifecycle integration and physical-device validation remain incomplete.
 
-Ed25519 authenticates the handshake transcript. Fresh X25519 ephemeral key pairs derive session traffic keys. The Ed25519 signing key is never used for key agreement.
+Ed25519 authenticates the handshake transcript. Fresh X25519 ephemeral key pairs derive session traffic keys. The Ed25519 signing key is never used for key agreement. A valid signature proves control of a key, not campus enrollment.
 
-## Required caller dependencies
+## Required trust and time inputs
 
-Both peers must supply an Ed25519 identity signer/verifier, a fail-closed campus author-trust policy, an atomic replay guard, and a `HandshakeTimePolicy` backed by a caller-owned rollback-aware epoch clock. There is no system-clock default. A valid signature proves control of a key, not campus enrollment.
+Both peers require an Ed25519 identity signer/verifier, a fail-closed campus author-trust policy, an atomic replay guard, and a `HandshakeTimePolicy`. The JVM reference protocol requires callers to provide the clock and replay guard explicitly.
 
-## Freshness policy
+The Android manager composes the native identity signer/verifier, build-time pinned campus registry key, native author-trust policy, durable replay guard, and native clock. JavaScript cannot provide a trusted boolean, a signer, private-key bytes, or traffic keys.
+
+## Freshness and replay policy
 
 The initiator captures `createdAtEpochMs` when creating its hello. The timestamp is signed and encoded in the hello frame. The responder validates freshness before signature verification, again immediately before replay-state consumption, and the initiator rechecks it before completing the handshake.
 
 - Maximum hello age: 120,000 ms (inclusive).
 - Maximum future clock skew: 30,000 ms (inclusive).
-- The reference in-memory replay guard defaults to 151,000 ms, covering maximum age plus future skew and a one-second margin. Android uses a durable encrypted replay store with the same retention contract.
+- Minimum replay retention: 151,000 ms, covering maximum age plus future skew and a one-second margin.
+- Native replay capacity: 8,192 unexpired claims. Full capacity fails closed.
+- Native pending handshake capacity: 64.
+- Native active session capacity: 256.
+- Native pending handshake timeout: 30 seconds, enforced with Android elapsed realtime and explicit cancellation/teardown cleanup.
 
-Every replay guard exposes its guaranteed `retentionMillis`. The responder rejects a guard whose declared retention is shorter than the active time policy's maximum age plus future skew plus a one-second margin, before consuming replay state. If the freshness window is customized, the replay guard must declare a matching retention period. Implementations must not overstate their guarantee. The JVM reference in-memory guard is process-local and does not survive process death. Android's native guard persists replay claims in an AES-GCM-encrypted AtomicFile protected by an Android Keystore key. It retains claims for the configured freshness window, persists the last observed epoch, rejects clock rollback, and fails closed when its bounded 8,192-entry capacity is full. The native clock persists the greatest observed system epoch across ordinary restarts/reboots. This detects rollback relative to the persisted value; it is not a trusted UTC source, cannot defend against privileged restoration of app data and Keystore state together, and a malicious forward clock jump can cause fail-closed lockout.
+Every replay guard exposes its guaranteed `retentionMillis`. The responder rejects a guard whose declared retention is shorter than the active time policy's maximum age plus future skew plus a one-second margin, before consuming replay state.
+
+The JVM reference in-memory guard is process-local. Android persists replay claims in an AES-GCM-encrypted AtomicFile protected by an Android Keystore key. Claims expire against the caller's epoch clock, and the last accepted epoch is persisted so rollback fails closed across ordinary process restarts. The native clock also persists the greatest observed system epoch across ordinary restarts/reboots.
+
+This is rollback detection, not a trusted UTC source. It cannot defend against privileged restoration of app data and Keystore state together. A malicious forward clock jump can cause a fail-closed lockout. There is no hardware-backed trusted time anchor.
 
 ## Handshake wire framing
 
@@ -47,35 +57,51 @@ Both peers perform X25519 and derive 104 bytes with HKDF-SHA-256. The transcript
 
 Encrypted packets contain a 1-byte version, 8-byte sequence, and AES-GCM ciphertext/tag. Nonces combine the direction-specific prefix with the sequence. Associated data binds transcript hash, direction, and sequence. Receivers accept only the exact next sequence; failed authentication does not consume a sequence. Maximum encrypted packet size is 24 KiB.
 
-Before application traffic is enabled, peers complete a three-message transcript-bound HMAC-SHA-256 key-confirmation exchange: initiator proof, responder proof, and initiator acknowledgement. The initiator becomes confirmed after validating the responder proof; the responder becomes confirmed only after validating the final acknowledgement. Encryption and decryption are rejected before local confirmation. Invalid confirmation closes the session.\n\nSecret arrays are cleared best-effort after use and on session close. Provider-owned copies may remain until garbage collection; this is not hardware-isolated secret storage.
+Before application traffic is enabled, peers complete a three-message transcript-bound HMAC-SHA-256 key-confirmation exchange: initiator proof, responder proof, and initiator acknowledgement. The protocol session rejects encryption/decryption before local confirmation. Invalid confirmation closes the session.
 
-## Android provider integration
+The native manager adds a transport-delivery gate: the initiator manager does not expose an active session until the Nearby transport reports successful delivery of the final acknowledgement and the app calls `markConfirmationSent`. The responder manager becomes active only after verifying that acknowledgement. The eventual Nearby integration must wire this call exclusively to the native payload-success callback.
 
-The shared protocol-core Kotlin sources are compiled into the Android identity module. The handshake API accepts an explicitly supplied JCA Provider for Ed25519/X25519 key parsing, X25519 key generation, and key agreement. Android supplies Bouncy Castle directly; no process-global provider registration is performed. The Android path avoids java.util.Base64 and resolves NamedParameterSpec reflectively only for the JDK-default provider path, keeping the injected-provider path compatible with the module's API 23 floor.
+Secret arrays are cleared best-effort after use and on session close. Provider-owned copies may remain until garbage collection; this is not hardware-isolated secret storage.
 
-The native identity module exposes byte-oriented Ed25519 signing and verification. JavaScript passes opaque bytes as canonical unpadded base64url; the native signer decodes them and signs the original bytes without UTF-8 conversion. Private key material remains inside the native module.
+## Android provider and identity integration
 
-The Android identity module now also contains native adapters for the shared protocol's `IdentitySigner` and `IdentityVerifier` interfaces. The signer captures the local SPKI public key, returns defensive copies, and refuses to sign if the persisted identity changes between adapter creation and signing. Signing and verification use the module's explicit Bouncy Castle provider. These adapters are internal Kotlin composition components; no JavaScript-controlled trust boolean or private-key export is introduced.
+The shared protocol-core Kotlin sources are compiled into the Android identity module. The handshake API accepts an explicitly supplied JCA Provider for Ed25519/X25519 key parsing, X25519 key generation, and key agreement. Android supplies Bouncy Castle directly; no process-global provider registration is performed. The Android path avoids `java.util.Base64` and resolves `NamedParameterSpec` reflectively only for the JDK-default provider path, keeping the injected-provider path compatible with the module's API 23 floor.
 
-These are compatibility and compilation steps, not proof of Android cryptographic provider compatibility on physical devices. The app does not yet invoke the shared handshake protocol or bind its resulting session to Nearby.
+The native identity module exposes byte-oriented Ed25519 signing and verification. JavaScript passes opaque bytes as canonical unpadded base64url; the native signer decodes them and signs the original bytes without UTF-8 conversion. Private key material remains inside the native module. The signer captures the local SPKI public key, returns defensive copies, and refuses to sign if the persisted identity changes between adapter creation and signing.
+
+## Native manager API and lifecycle
+
+The typed `VanguardPeerSessions` Expo API exposes:
+
+1. Configure a campus ID and maximum registry snapshot age. The server Ed25519 public key is a native build-time pin; an empty pin fails closed.
+2. Install a server-signed author registry snapshot. Native code verifies and persists it before it can authorize a peer.
+3. Begin an initiator handshake or accept a received hello.
+4. Exchange the response and three key-confirmation messages using opaque native handles and base64url wire frames.
+5. Promote the initiator session only after final acknowledgement delivery is confirmed; promote the responder after validating the acknowledgement.
+6. Encrypt and decrypt bounded binary application packets without exposing traffic keys.
+7. Cancel a pending handshake or close all native sessions.
+
+The manager enforces state-specific calls, 30-second pending deadlines, bounded pending/active counts, and cleanup on cancellation, timeout, identity deletion, reconfiguration, and module destruction. It is not yet connected to the Nearby module, so the app must not treat this API's presence as proof that nearby peers are authenticated.
 
 ## Implemented
 
 - Ed25519-authenticated v2 transcript and fixed-width binary codec.
 - Signed creation timestamp and expiry/future-skew checks on both peers.
-- Caller-injected monotonicity-checking time policy.
-- Replay-guard retention is an explicit contract and checked against the active freshness window before replay claims.
-- Fresh X25519, HKDF-SHA-256, directional AES-256-GCM.\n- Three-message mutual key confirmation before application packet encryption/decryption.
-- Strict packet sequencing and bounded process-local replay guard.
+- Fresh X25519, HKDF-SHA-256, directional AES-256-GCM.
+- Three-message mutual transcript key confirmation.
+- Strict per-direction packet sequencing and bounded packet framing.
+- Native pinned-key campus registry verification and fail-closed author policy.
+- Encrypted monotonic registry sequence/equivocation persistence.
+- Encrypted durable replay claims and persisted rollback-detecting epoch clock.
+- Native Android handshake manager, timeout/cancel cleanup, and typed Expo API.
 - JVM tests for freshness boundaries, clock rollback, timestamp tampering, framing, trust rejection, replay, tampering, and payload limits.
 
-## Not implemented
+## Not implemented or not yet validated
 
-- Native Android handshake/session manager that composes the identity signer, provider, native author registry, durable replay guard, and clock.\n- Nearby connection lifecycle integration.
-- Android provider/device compatibility validation on the minimum and current supported Android versions.
-- Nearby connection lifecycle integration.
-- Durable handshake replay state or rollback-resistant time anchor across process restarts.
-- Handshake cancellation/timeouts and rekey policy.
-- Message storage, receipts, direct-message UI, or iOS crypto/transport adapter.
+- Android Nearby connection lifecycle integration, payload-success wiring, disconnect cleanup, and authenticated-session binding.
+- Android provider/device compatibility validation on API 23 and current physical Android devices.
+- Two-physical-device handshake, key confirmation, packet exchange, reconnect, and disconnect tests.
+- Rekey policy, message storage, receipts, direct-message UI, or iOS crypto/transport adapter.
+- Server-side enrollment, registry issuance, key rotation/revocation, and snapshot distribution.
 
-Until native integration and physical-device tests pass, the running app relies only on Google Play services Nearby link encryption. Do not claim Vanguard currently provides end-to-end encrypted peer messaging.
+Until Nearby integration and physical-device tests pass, the running app relies only on Google Play services Nearby link encryption. Do not claim Vanguard currently provides end-to-end encrypted peer messaging.
