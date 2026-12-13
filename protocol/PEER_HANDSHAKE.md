@@ -37,3 +37,5 @@ The Android composition root accepts an explicit identity signer, identity verif
 The Android Room registry/replay stores provide transactional persistence but are not SQLCipher-encrypted by this Room database. The separate Expo client registry cache uses SQLCipher. Neither storage path protects against a device owner who can replace or roll back application storage.
 
 Remaining limitations: native signer/verifier composition must be exercised in the shipped app; timeout/cancellation/teardown and resource-exhaustion controls remain; native crypto vectors and adversarial two-device tests remain outstanding. No production end-to-end security claim is permitted yet.
+
+The native key-confirmation key schedule and packet framing are versioned as protocol v3 (including distinct HELLO, RESPONSE, key-derivation, packet domains, and handshake magic). Peers that only implement v2 cannot silently interoperate with v3.
