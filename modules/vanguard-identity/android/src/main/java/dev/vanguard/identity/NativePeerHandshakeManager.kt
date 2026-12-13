@@ -97,7 +97,7 @@ internal class NativePeerHandshakeManager(
   fun begin(): Map<String, String> = synchronized(this) {
     checkOpen()
     pruneExpired()
-    require(entries.size < MAX_PENDING_HANDSHAKES) { "Too many pending Vanguard handshakes" }
+    ensureCapacity()
     val pending = AuthenticatedSessionProtocol.begin(
       identity = signer,
       timePolicy = timePolicy,
@@ -118,7 +118,7 @@ internal class NativePeerHandshakeManager(
   fun acceptHello(helloEncoded: String): Map<String, String> = synchronized(this) {
     checkOpen()
     pruneExpired()
-    require(entries.size < MAX_PENDING_HANDSHAKES) { "Too many pending Vanguard handshakes" }
+    ensureCapacity()
     val helloFrame = decode(helloEncoded, AuthenticatedSessionProtocol.MAX_PACKET_BYTES)
     val hello = AuthenticatedSessionProtocol.decodeHelloFrame(helloFrame, provider)
     val accepted = AuthenticatedSessionProtocol.accept(
@@ -264,6 +264,13 @@ internal class NativePeerHandshakeManager(
     true
   }
 
+  private fun ensureCapacity() {
+    val pending = entries.values.count { it !is Entry.Active }
+    val active = entries.size - pending
+    require(pending < MAX_PENDING_HANDSHAKES) { "Too many pending Vanguard handshakes" }
+    require(active < MAX_ACTIVE_SESSIONS) { "Too many active Vanguard peer sessions" }
+  }
+
   private fun putPending(handle: String, entry: Entry) {
     expiryCallbacks.remove(handle)?.let(expiryHandler::removeCallbacks)
     entries[handle] = entry
@@ -326,6 +333,7 @@ internal class NativePeerHandshakeManager(
     while (iterator.hasNext()) {
       val entry = iterator.next()
       if (entry.value !is Entry.Active && entry.value.deadlineElapsedMillis <= now) {
+        expiryCallbacks.remove(entry.key)?.let(expiryHandler::removeCallbacks)
         closeEntry(entry.value)
         iterator.remove()
       }
@@ -350,12 +358,16 @@ internal class NativePeerHandshakeManager(
   }
 
   private fun newHandle(): String {
-    val bytes = ByteArray(HANDLE_BYTES).also(random::nextBytes)
-    return try {
-      encode(bytes)
-    } finally {
-      bytes.fill(0)
+    repeat(8) {
+      val bytes = ByteArray(HANDLE_BYTES).also(random::nextBytes)
+      val candidate = try {
+        encode(bytes)
+      } finally {
+        bytes.fill(0)
+      }
+      if (!entries.containsKey(candidate)) return candidate
     }
+    throw IllegalStateException("Unable to allocate a unique peer-session handle")
   }
 
   private fun decode(value: String, maximumBytes: Int): ByteArray {
@@ -386,6 +398,7 @@ internal class NativePeerHandshakeManager(
 
   companion object {
     private const val MAX_PENDING_HANDSHAKES = 64
+    private const val MAX_ACTIVE_SESSIONS = 256
     private const val HANDSHAKE_TIMEOUT_MILLIS = 30_000L
     private const val REPLAY_CAPACITY = 8192
     private const val HANDLE_BYTES = 16
