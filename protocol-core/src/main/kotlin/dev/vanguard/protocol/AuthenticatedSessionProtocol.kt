@@ -29,7 +29,7 @@ import javax.crypto.spec.SecretKeySpec
  * Callers must provide a fail-closed author trust policy and a replay guard.
  */
 object AuthenticatedSessionProtocol {
-    const val VERSION = 2
+    const val VERSION = 3
     const val MAX_PACKET_BYTES = 24 * 1024
 
     private const val SESSION_ID_BYTES = 16
@@ -49,12 +49,12 @@ object AuthenticatedSessionProtocol {
     private const val TRAFFIC_KEY_BYTES = 32
     private const val NONCE_PREFIX_BYTES = 4
     private const val HKDF_OUTPUT_BYTES = 2 * (TRAFFIC_KEY_BYTES + NONCE_PREFIX_BYTES) + TRAFFIC_KEY_BYTES
-    private const val HELLO_DOMAIN = "VANGUARD_PEER_HELLO_V2"
-    private const val RESPONSE_DOMAIN = "VANGUARD_PEER_RESPONSE_V2"
-    private const val KEY_DERIVATION_DOMAIN = "VANGUARD_PEER_TRAFFIC_KEYS_V2"
-    private const val PACKET_DOMAIN = "VANGUARD_PEER_PACKET_V2"
+    private const val HELLO_DOMAIN = "VANGUARD_PEER_HELLO_V3"
+    private const val RESPONSE_DOMAIN = "VANGUARD_PEER_RESPONSE_V3"
+    private const val KEY_DERIVATION_DOMAIN = "VANGUARD_PEER_TRAFFIC_KEYS_V3"
+    private const val PACKET_DOMAIN = "VANGUARD_PEER_PACKET_V3"
     private const val KEY_CONFIRMATION_DOMAIN = "VANGUARD_PEER_KEY_CONFIRM_V1"
-    private val HANDSHAKE_MAGIC = byteArrayOf(0x56, 0x47, 0x48, 0x32)
+    private val HANDSHAKE_MAGIC = byteArrayOf(0x56, 0x47, 0x48, 0x33)
 
     private val random = SecureRandom()
 
