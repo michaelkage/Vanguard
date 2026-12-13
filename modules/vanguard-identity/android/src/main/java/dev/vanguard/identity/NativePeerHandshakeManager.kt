@@ -359,7 +359,7 @@ internal class NativePeerHandshakeManager(
   }
 
   private fun decode(value: String, maximumBytes: Int): ByteArray {
-    require(value.length in 1..((maximumBytes * 4 + 2) / 3)) { "Encoded peer-session frame exceeds its limit" }
+    require(value.length in 0..((maximumBytes * 4 + 2) / 3)) { "Encoded peer-session frame exceeds its limit" }
     require(value.matches(BASE64URL_PATTERN)) { "Invalid base64url peer-session frame" }
     val decoded = Base64.decode(value, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     require(decoded.size <= maximumBytes) { "Peer-session frame exceeds its limit" }
@@ -391,6 +391,6 @@ internal class NativePeerHandshakeManager(
     private const val HANDLE_BYTES = 16
     private const val CONFIRMATION_BYTES = 32
     private val HANDLE_PATTERN = Regex("^[A-Za-z0-9_-]{22}$")
-    private val BASE64URL_PATTERN = Regex("^[A-Za-z0-9_-]+$")
+    private val BASE64URL_PATTERN = Regex("^[A-Za-z0-9_-]*$")
   }
 }
