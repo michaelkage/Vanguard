@@ -975,6 +975,10 @@ object AuthenticatedSessionProtocol {
         }
 
         private fun verifyConfirmation(label: String, candidate: ByteArray) {
+            if (candidate.size != KEY_CONFIRMATION_KEY_BYTES) {
+                close()
+                throw IllegalArgumentException("Peer-session key confirmation has an invalid length")
+            }
             val supplied = candidate.copyOf()
             val expected = confirmationMac(label)
             val valid = try {
