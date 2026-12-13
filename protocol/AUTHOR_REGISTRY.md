@@ -108,3 +108,17 @@ Not yet implemented:
 - Snapshot issuance, distribution, key rotation, and revocation publication.
 - Rollback-resistant time anchoring across device reboots.
 - Supabase event ingestion, acknowledgements, and PlugScore projection integration.
+
+## Native Android Room sequence guard
+
+The native protocol-core DurableAuthorRegistry accepts a snapshot only after its caller has verified the pinned server signature, exact schema, campus binding, and freshness. It hashes the canonical full snapshot with SHA-256 and performs per-campus sequence comparison in one storage transaction:
+
+- No prior snapshot: install.
+- Lower sequence: return STALE.
+- Same sequence and same digest: return UNCHANGED.
+- Same sequence and different digest: return EQUIVOCATION.
+- Higher sequence: atomically replace the prior snapshot.
+
+The Room adapter stores the complete snapshot, digest, sequence, and installation time. Its schema migration is v2 → v3. loadPersistedSnapshot returns untrusted stored data; the caller must re-verify the pinned signature and freshness after restart.
+
+This native Room adapter is durable but not encrypted. It does not prevent deletion or rollback of application storage and must not be described as SQLCipher-backed. The Expo client registry remains a separate SQLCipher-backed path.
