@@ -60,7 +60,8 @@ internal class NativeDurableHandshakeReplayGuard(
     val key = encodeHex(sessionId) + encodeHex(initiatorNonce)
     if (entries.containsKey(key)) return@synchronized false
     if (entries.size >= capacity) return@synchronized false
-    val expiresAt = if (Long.MAX_VALUE - now < retentionMillis) Long.MAX_VALUE else now + retentionMillis
+    require(now <= MAX_SAFE_INTEGER - retentionMillis) { "Replay retention would exceed the safe epoch range" }
+    val expiresAt = now + retentionMillis
     entries[key] = expiresAt
     val next = ReplayState(now, entries)
     persist(next)
