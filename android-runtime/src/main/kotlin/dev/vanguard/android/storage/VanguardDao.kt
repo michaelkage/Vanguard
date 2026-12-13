@@ -68,4 +68,28 @@ interface VanguardDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insertReplayClaim(claim: PeerHandshakeReplayClaim): Long
+
+    @Query("SELECT * FROM author_registry_snapshots WHERE campusId = :campusId LIMIT 1")
+    fun getAuthorRegistrySnapshot(campusId: String): AuthorRegistrySnapshotEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertAuthorRegistrySnapshot(snapshot: AuthorRegistrySnapshotEntity): Long
+
+    @Query(
+        """
+        UPDATE author_registry_snapshots
+        SET sequence = :sequence,
+            snapshotDigest = :snapshotDigest,
+            snapshotJson = :snapshotJson,
+            installedAtEpochMs = :installedAtEpochMs
+        WHERE campusId = :campusId AND sequence < :sequence
+        """
+    )
+    fun replaceAuthorRegistrySnapshotIfOlder(
+        campusId: String,
+        sequence: Long,
+        snapshotDigest: String,
+        snapshotJson: String,
+        installedAtEpochMs: Long
+    ): Int
 }
