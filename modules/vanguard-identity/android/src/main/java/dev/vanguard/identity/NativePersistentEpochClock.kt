@@ -41,7 +41,19 @@ internal class NativePersistentEpochClock(context: Context) {
 
   private fun readLastObserved(): Long? {
     if (!file.baseFile.exists()) return null
-    val encrypted = file.openRead().use { it.readBytes() }
+    val encrypted = file.openRead().use { input ->
+      val output = ByteArrayOutputStream()
+      val buffer = ByteArray(256)
+      var total = 0
+      while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        total += count
+        require(total <= MAX_FILE_BYTES) { "Vanguard clock state exceeds its size limit" }
+        output.write(buffer, 0, count)
+      }
+      output.toByteArray()
+    }
     require(encrypted.size in (IV_BYTES + TAG_BYTES)..MAX_FILE_BYTES) {
       "Corrupt Vanguard clock state"
     }
