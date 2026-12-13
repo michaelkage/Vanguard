@@ -69,7 +69,7 @@ internal class NativePersistentEpochClock(context: Context) {
       iv.fill(0)
       ciphertext.fill(0)
     }
-    try {
+    return try {
       DataInputStream(ByteArrayInputStream(plaintext)).use { input ->
         require(input.readInt() == MAGIC) { "Unsupported Vanguard clock state" }
         val value = input.readLong()
