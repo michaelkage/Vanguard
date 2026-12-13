@@ -10,9 +10,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StoredEvent::class,
         RelayQueueEntry::class,
         PeerHandshakeReplayClaim::class,
-        PeerHandshakeReplayClock::class
+        PeerHandshakeReplayClock::class,
+        AuthorRegistrySnapshotEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class VanguardDatabase : RoomDatabase() {
@@ -42,6 +43,23 @@ abstract class VanguardDatabase : RoomDatabase() {
                         id INTEGER NOT NULL,
                         lastObservedEpochMs INTEGER NOT NULL,
                         PRIMARY KEY(id)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS author_registry_snapshots (
+                        campusId TEXT NOT NULL,
+                        sequence INTEGER NOT NULL CHECK(sequence > 0),
+                        snapshotDigest TEXT NOT NULL,
+                        snapshotJson TEXT NOT NULL,
+                        installedAtEpochMs INTEGER NOT NULL CHECK(installedAtEpochMs >= 0),
+                        PRIMARY KEY(campusId)
                     )
                     """.trimIndent()
                 )
