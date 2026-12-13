@@ -59,13 +59,16 @@
 - [x] Sign initiator creation timestamp and enforce expiry/future-skew checks on both peers
 - [x] Require caller-injected rollback-detecting handshake time policy
 - [x] Enforce replay-guard retention against configured handshake freshness before accepting replay claims
-- [ ] Add durable handshake replay protection and rollback-resistant time anchor across process restarts
+- [x] Add encrypted durable handshake replay protection across process restarts
+- [x] Persist greatest observed epoch and fail closed on ordinary clock rollback
+- [ ] Establish a trusted time source resistant to privileged app-data/Keystore restoration
 - [x] Add byte-oriented native Ed25519 signing and verification API without UTF-8 conversion
 - [x] Compile shared peer-session protocol core into the Android identity module
 - [x] Add explicit Bouncy Castle provider injection for Ed25519/X25519 parsing, generation, and agreement without global provider registration
 - [x] Add native identity-provider adapters implementing the protocol signer/verifier interfaces
 - [ ] Validate Bouncy Castle X25519 behavior and identity key operations on API 23 and current Android devices\n- [x] Require three-message mutual transcript key confirmation before session packet encryption/decryption
-- [ ] Integrate authenticated session state with Android Nearby connection lifecycle
+- [x] Gate initiator activation on successful delivery of final key-confirmation acknowledgement
+- [ ] Integrate authenticated session state with Android Nearby connection lifecycle and native payload-success callback
 - [x] Add bounded process-local replay guard with monotonic expiry and fail-closed capacity handling
 - [ ] Add native handshake manager composing native identity signer/verifier, native author trust policy, durable replay guard, and clock\n- [ ] Add durable replay guard and handshake lifecycle/timeout policy
 - [ ] Validate two-device handshake, rekey, disconnect, and message exchange
@@ -84,6 +87,7 @@
 - [x] Verify pinned-server-signed campus author snapshots and cache them monotonically in SQLCipher in the TypeScript client
 - [x] Add native Kotlin v1 snapshot parsing, canonical-message reconstruction, pinned-key Ed25519 verification, and freshness checks\n- [x] Add encrypted native monotonic sequence/equivocation persistence and fail-closed author-trust policy
 - [x] Add native durable sequence/equivocation state and compose a native fail-closed author-trust policy
+- [x] Compose native author trust, signer/verifier, durable replay, clock, and handshake lifecycle in the Android identity module
 - [ ] Implement the server-side device-key registry, enrollment, rotation, revocation, and snapshot issuance
 - [ ] Implement Edge Function ingestion with strict schema and server-side signature verification
 - [ ] Make event insertion idempotent and return per-event acknowledgements
