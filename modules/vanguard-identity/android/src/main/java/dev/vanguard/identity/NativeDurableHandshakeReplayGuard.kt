@@ -11,7 +11,6 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.security.KeyStore
-import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
