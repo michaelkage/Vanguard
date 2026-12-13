@@ -92,10 +92,9 @@ class VanguardIdentityModule : Module() {
       }.applicationContext
       synchronized(peerHandshakeLock) {
         peerHandshakeManager?.close()
-        NativePeerHandshakeManager(context, campusId, maxSnapshotAgeMillis.toLong()).also {
-          peerHandshakeManager = it
-          it.localIdentityPublicKey()
-        }
+        val manager = NativePeerHandshakeManager(context, campusId, maxSnapshotAgeMillis.toLong())
+        peerHandshakeManager = manager
+        manager.localIdentityPublicKey()
       }
     }
 
