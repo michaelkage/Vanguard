@@ -14,6 +14,19 @@ interface NativeVanguardIdentity {
   verify(publicKey: string, message: string, signature: string): Promise<boolean>;
   verifyBytes(publicKey: string, messageBase64Url: string, signature: string): Promise<boolean>;
   deleteIdentity(): Promise<boolean>;
+  configurePeerSessions(campusId: string, maxSnapshotAgeMillis: number): Promise<string>;
+  installAuthorRegistrySnapshot(snapshotJson: string): Promise<string>;
+  beginPeerHandshake(): Promise<{ handle: string; hello: string }>;
+  acceptPeerHandshakeHello(helloFrame: string): Promise<{ handle: string; response: string }>;
+  completePeerHandshake(handle: string, responseFrame: string): Promise<string>;
+  acceptPeerKeyConfirmation(handle: string, proof: string): Promise<string>;
+  completePeerKeyConfirmation(handle: string, proof: string): Promise<string>;
+  markPeerKeyConfirmationSent(handle: string): Promise<void>;
+  ackPeerKeyConfirmation(handle: string, acknowledgement: string): Promise<void>;
+  encryptPeerPacket(handle: string, plaintext: string): Promise<string>;
+  decryptPeerPacket(handle: string, packet: string): Promise<string>;
+  cancelPeerHandshake(handle: string): Promise<boolean>;
+  closePeerSessions(): Promise<void>;
 }
 
 const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -46,6 +59,32 @@ function encodeBase64Url(bytes: Uint8Array): string {
   return encoded;
 }
 
+
+function decodeBase64Url(value: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]*$/.test(value) || value.length % 4 === 1) {
+    throw new TypeError("Invalid Vanguard base64url data");
+  }
+  const output = new Uint8Array(Math.floor((value.length * 6) / 8));
+  let accumulator = 0;
+  let bits = 0;
+  let offset = 0;
+  for (const character of value) {
+    const index = BASE64URL_ALPHABET.indexOf(character);
+    if (index < 0) throw new TypeError("Invalid Vanguard base64url data");
+    accumulator = (accumulator << 6) | index;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      output[offset++] = (accumulator >>> bits) & 0xff;
+    }
+  }
+  if (bits > 0 && (accumulator & ((1 << bits) - 1)) !== 0) {
+    throw new TypeError("Non-canonical Vanguard base64url data");
+  }
+  return output;
+}
+
+const MAX_PEER_PLAINTEXT_BYTES = 24 * 1024 - 1 - 8 - 16;
 const NativeIdentity = requireNativeModule<NativeVanguardIdentity>("VanguardIdentity");
 
 export const VanguardIdentity = {
@@ -67,4 +106,39 @@ export const VanguardIdentity = {
   ): Promise<boolean> =>
     NativeIdentity.verifyBytes(publicKey, encodeBase64Url(message), signature),
   delete: (): Promise<boolean> => NativeIdentity.deleteIdentity()
+};
+
+export const VanguardPeerSessions = {
+  /** Configures native trust, persistent clock and replay protection. Returns the local Ed25519 public key. */
+  configure: (campusId: string, maxSnapshotAgeMillis: number): Promise<string> =>
+    NativeIdentity.configurePeerSessions(campusId, maxSnapshotAgeMillis),
+  installAuthorRegistrySnapshot: (snapshotJson: string): Promise<
+    "INSTALLED" | "UNCHANGED" | "STALE" | "CONFLICT"
+  > => NativeIdentity.installAuthorRegistrySnapshot(snapshotJson) as Promise<
+    "INSTALLED" | "UNCHANGED" | "STALE" | "CONFLICT"
+  >,
+  begin: (): Promise<{ handle: string; hello: string }> => NativeIdentity.beginPeerHandshake(),
+  acceptHello: (helloFrame: string): Promise<{ handle: string; response: string }> =>
+    NativeIdentity.acceptPeerHandshakeHello(helloFrame),
+  complete: (handle: string, responseFrame: string): Promise<string> =>
+    NativeIdentity.completePeerHandshake(handle, responseFrame),
+  acceptInitiatorConfirmation: (handle: string, proof: string): Promise<string> =>
+    NativeIdentity.acceptPeerKeyConfirmation(handle, proof),
+  completeResponderConfirmation: (handle: string, proof: string): Promise<string> =>
+    NativeIdentity.completePeerKeyConfirmation(handle, proof),
+  /** Call only after the Nearby payload-success callback for the final acknowledgement. */
+  markConfirmationSent: (handle: string): Promise<void> =>
+    NativeIdentity.markPeerKeyConfirmationSent(handle),
+  acceptInitiatorAcknowledgement: (handle: string, acknowledgement: string): Promise<void> =>
+    NativeIdentity.ackPeerKeyConfirmation(handle, acknowledgement),
+  encrypt: (handle: string, plaintext: Uint8Array): Promise<string> => {
+    if (plaintext.byteLength > MAX_PEER_PLAINTEXT_BYTES) {
+      throw new RangeError("Vanguard peer plaintext exceeds the protocol packet limit");
+    }
+    return NativeIdentity.encryptPeerPacket(handle, encodeBase64Url(plaintext));
+  },
+  decrypt: async (handle: string, packet: string): Promise<Uint8Array> =>
+    decodeBase64Url(await NativeIdentity.decryptPeerPacket(handle, packet)),
+  cancel: (handle: string): Promise<boolean> => NativeIdentity.cancelPeerHandshake(handle),
+  close: (): Promise<void> => NativeIdentity.closePeerSessions()
 };
