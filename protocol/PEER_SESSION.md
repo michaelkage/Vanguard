@@ -43,11 +43,11 @@ The initiator signature covers length-framed `VANGUARD_PEER_HELLO_V2`, version, 
 
 The responder signature covers `VANGUARD_PEER_RESPONSE_V2`, the complete signed initiator hello, version, session ID, both nonces, responder ephemeral SPKI, and responder identity SPKI.
 
-Both peers perform X25519 and derive 72 bytes with HKDF-SHA-256. The transcript hash is the salt and `VANGUARD_PEER_TRAFFIC_KEYS_V2` is the info string. The output contains independent 32-byte directional AES-256 keys and 4-byte nonce prefixes.
+Both peers perform X25519 and derive 104 bytes with HKDF-SHA-256. The transcript hash is the salt and `VANGUARD_PEER_TRAFFIC_KEYS_V2` is the info string. The output contains independent 32-byte directional AES-256 keys, 4-byte nonce prefixes, and a separate 32-byte key-confirmation key.
 
 Encrypted packets contain a 1-byte version, 8-byte sequence, and AES-GCM ciphertext/tag. Nonces combine the direction-specific prefix with the sequence. Associated data binds transcript hash, direction, and sequence. Receivers accept only the exact next sequence; failed authentication does not consume a sequence. Maximum encrypted packet size is 24 KiB.
 
-Secret arrays are cleared best-effort after use and on session close. Provider-owned copies may remain until garbage collection; this is not hardware-isolated secret storage.
+Before application traffic is enabled, peers complete a three-message transcript-bound HMAC-SHA-256 key-confirmation exchange: initiator proof, responder proof, and initiator acknowledgement. The initiator becomes confirmed after validating the responder proof; the responder becomes confirmed only after validating the final acknowledgement. Encryption and decryption are rejected before local confirmation. Invalid confirmation closes the session.\n\nSecret arrays are cleared best-effort after use and on session close. Provider-owned copies may remain until garbage collection; this is not hardware-isolated secret storage.
 
 ## Android provider integration
 
@@ -65,17 +65,17 @@ These are compatibility and compilation steps, not proof of Android cryptographi
 - Signed creation timestamp and expiry/future-skew checks on both peers.
 - Caller-injected monotonicity-checking time policy.
 - Replay-guard retention is an explicit contract and checked against the active freshness window before replay claims.
-- Fresh X25519, HKDF-SHA-256, directional AES-256-GCM.
+- Fresh X25519, HKDF-SHA-256, directional AES-256-GCM.\n- Three-message mutual key confirmation before application packet encryption/decryption.
 - Strict packet sequencing and bounded process-local replay guard.
 - JVM tests for freshness boundaries, clock rollback, timestamp tampering, framing, trust rejection, replay, tampering, and payload limits.
 
 ## Not implemented
 
-- Native Android handshake/session manager that composes the identity signer, provider, author registry, replay guard, and clock.
+- Native Android handshake/session manager that composes the identity signer, provider, native author registry, durable replay guard, and clock.\n- Nearby connection lifecycle integration.
 - Android provider/device compatibility validation on the minimum and current supported Android versions.
 - Nearby connection lifecycle integration.
-- Durable replay state or rollback-resistant time anchor across process restarts.
-- Handshake cancellation/timeouts, key confirmation, or rekey policy.
+- Durable handshake replay state or rollback-resistant time anchor across process restarts.
+- Handshake cancellation/timeouts and rekey policy.
 - Message storage, receipts, direct-message UI, or iOS crypto/transport adapter.
 
 Until native integration and physical-device tests pass, the running app relies only on Google Play services Nearby link encryption. Do not claim Vanguard currently provides end-to-end encrypted peer messaging.
