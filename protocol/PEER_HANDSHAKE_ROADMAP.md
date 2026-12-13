@@ -23,3 +23,5 @@
 - [x] Add a durable Room-backed author registry sequence/equivocation store with schema migration v2 → v3.
 
 Remaining: shipped-app identity signer/verifier wiring; Room migration/persistence instrumentation tests; timeout, cancellation, reconnect, and resource-exhaustion controls; native crypto known-answer/cross-platform vectors; physical two-device adversarial validation. Nearby remains deliberately disconnected.
+
+Protocol compatibility note: the native handshake/key-confirmation change increments the native session protocol version and all corresponding transcript/packet domains to v3. Existing v2 peers are intentionally incompatible rather than silently accepting a session without mutual key confirmation.
