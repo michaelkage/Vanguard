@@ -2,6 +2,8 @@ package dev.vanguard.identity
 
 import android.content.Context
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import dev.vanguard.protocol.AuthenticatedSessionProtocol
 import org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -44,6 +46,8 @@ internal class NativePeerHandshakeManager(
   private val provider = BouncyCastleProvider()
   private val random = SecureRandom()
   private val entries = LinkedHashMap<String, Entry>()
+  private val expiryHandler = Handler(Looper.getMainLooper())
+  private val expiryCallbacks = HashMap<String, Runnable>()
   private var closed = false
 
   sealed class Entry(open val deadlineElapsedMillis: Long) {
@@ -103,7 +107,7 @@ internal class NativePeerHandshakeManager(
     val handle = newHandle()
     try {
       val frame = AuthenticatedSessionProtocol.encodeHelloFrame(pending.hello, provider)
-      entries[handle] = Entry.InitiatorPending(pending, deadline())
+      putPending(handle, Entry.InitiatorPending(pending, deadline()))
       mapOf("handle" to handle, "hello" to encode(frame))
     } catch (error: Throwable) {
       pending.close()
@@ -130,7 +134,7 @@ internal class NativePeerHandshakeManager(
     val handle = newHandle()
     try {
       val responseFrame = AuthenticatedSessionProtocol.encodeResponseFrame(accepted.response, provider)
-      entries[handle] = Entry.ResponderAwaitingInitiatorProof(accepted.session, deadline())
+      putPending(handle, Entry.ResponderAwaitingInitiatorProof(accepted.session, deadline()))
       mapOf("handle" to handle, "response" to encode(responseFrame))
     } catch (error: Throwable) {
       accepted.session.close()
@@ -148,9 +152,14 @@ internal class NativePeerHandshakeManager(
     try {
       val response = AuthenticatedSessionProtocol.decodeResponseFrame(responseFrame, provider)
       val session = pending.pending.complete(response, verifier, authorTrust)
-      val proof = session.createInitiatorKeyConfirmation()
-      entries[handle] = Entry.InitiatorAwaitingResponderProof(session, deadline())
-      encode(proof)
+      try {
+        val proof = session.createInitiatorKeyConfirmation()
+        putPending(handle, Entry.InitiatorAwaitingResponderProof(session, deadline()))
+        encode(proof)
+      } catch (error: Throwable) {
+        session.close()
+        throw error
+      }
     } catch (error: Throwable) {
       entries.remove(handle)
       pending.pending.close()
@@ -167,7 +176,7 @@ internal class NativePeerHandshakeManager(
     val proof = decode(proofEncoded, CONFIRMATION_BYTES)
     try {
       val response = entry.session.acceptInitiatorKeyConfirmation(proof)
-      entries[handle] = Entry.ResponderAwaitingInitiatorAck(entry.session, deadline())
+      putPending(handle, Entry.ResponderAwaitingInitiatorAck(entry.session, deadline()))
       encode(response)
     } catch (error: Throwable) {
       entries.remove(handle)
@@ -185,7 +194,7 @@ internal class NativePeerHandshakeManager(
     val proof = decode(proofEncoded, CONFIRMATION_BYTES)
     try {
       val acknowledgement = entry.session.acceptResponderKeyConfirmation(proof)
-      entries[handle] = Entry.InitiatorAwaitingConfirmationDelivery(entry.session, deadline())
+      putPending(handle, Entry.InitiatorAwaitingConfirmationDelivery(entry.session, deadline()))
       encode(acknowledgement)
     } catch (error: Throwable) {
       entries.remove(handle)
@@ -202,7 +211,7 @@ internal class NativePeerHandshakeManager(
     pruneExpired()
     val entry = requireEntry<Entry.InitiatorAwaitingConfirmationDelivery>(handle)
     check(entry.session.isConfirmed) { "Initiator session did not complete key confirmation" }
-    entries[handle] = Entry.Active(entry.session)
+    putActive(handle, entry.session)
   }
 
   fun acceptInitiatorAck(handle: String, acknowledgementEncoded: String) = synchronized(this) {
@@ -213,7 +222,7 @@ internal class NativePeerHandshakeManager(
     try {
       entry.session.acceptInitiatorKeyConfirmationAck(acknowledgement)
       check(entry.session.isConfirmed) { "Responder session did not complete key confirmation" }
-      entries[handle] = Entry.Active(entry.session)
+      putActive(handle, entry.session)
     } catch (error: Throwable) {
       entries.remove(handle)
       entry.session.close()
@@ -249,9 +258,60 @@ internal class NativePeerHandshakeManager(
 
   fun cancel(handle: String): Boolean = synchronized(this) {
     checkOpen()
+    expiryCallbacks.remove(handle)?.let(expiryHandler::removeCallbacks)
     val entry = entries.remove(handle) ?: return@synchronized false
     closeEntry(entry)
     true
+  }
+
+  private fun putPending(handle: String, entry: Entry) {
+    expiryCallbacks.remove(handle)?.let(expiryHandler::removeCallbacks)
+    entries[handle] = entry
+    val deadline = entry.deadlineElapsedMillis
+    val callback = object : Runnable {
+      override fun run() {
+        synchronized(this@NativePeerHandshakeManager) {
+          expiryCallbacks.remove(handle)
+          val current = entries[handle] ?: return
+          if (current is Entry.Active) return
+          val now = SystemClock.elapsedRealtime()
+          if (current.deadlineElapsedMillis <= now) {
+            entries.remove(handle)
+            closeEntry(current)
+          } else {
+            scheduleExpiry(handle, current.deadlineElapsedMillis)
+          }
+        }
+      }
+    }
+    expiryCallbacks[handle] = callback
+    expiryHandler.postDelayed(callback, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+  }
+
+  private fun scheduleExpiry(handle: String, deadline: Long) {
+    val callback = object : Runnable {
+      override fun run() {
+        synchronized(this@NativePeerHandshakeManager) {
+          expiryCallbacks.remove(handle)
+          val current = entries[handle] ?: return
+          if (current is Entry.Active) return
+          val now = SystemClock.elapsedRealtime()
+          if (current.deadlineElapsedMillis <= now) {
+            entries.remove(handle)
+            closeEntry(current)
+          } else {
+            scheduleExpiry(handle, current.deadlineElapsedMillis)
+          }
+        }
+      }
+    }
+    expiryCallbacks[handle] = callback
+    expiryHandler.postDelayed(callback, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+  }
+
+  private fun putActive(handle: String, session: AuthenticatedSessionProtocol.SecurePeerSession) {
+    expiryCallbacks.remove(handle)?.let(expiryHandler::removeCallbacks)
+    entries[handle] = Entry.Active(session)
   }
 
   private inline fun <reified T : Entry> requireEntry(handle: String): T {
@@ -318,6 +378,8 @@ internal class NativePeerHandshakeManager(
   override fun close() {
     if (closed) return
     closed = true
+    expiryCallbacks.values.forEach(expiryHandler::removeCallbacks)
+    expiryCallbacks.clear()
     entries.values.forEach(::closeEntry)
     entries.clear()
   }
