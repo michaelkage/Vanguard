@@ -44,6 +44,14 @@ interface RegistrySnapshotStore {
 class DurableAuthorRegistry(
     private val store: RegistrySnapshotStore
 ) {
+    /** Returns untrusted persisted bytes; callers must re-verify signature and freshness. */
+    fun loadLatest(campusId: String): RegistrySnapshotRecord? {
+        require(campusId.matches(Regex("^[a-z0-9][a-z0-9._-]{0,63}$"))) {
+            "Invalid registry campus ID"
+        }
+        return store.transaction { read(campusId) }
+    }
+
     fun install(
         campusId: String,
         sequence: Long,
