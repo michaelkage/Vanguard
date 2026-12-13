@@ -52,7 +52,7 @@ class AuthenticatedSessionProtocolTest {
 
     private fun timePolicy(now: () -> Long = { 1_000_000L }) = AuthenticatedSessionProtocol.HandshakeTimePolicy(now)
 
-    private fun establish(): Pair<
+    private fun establishUnconfirmed(): Pair<
         AuthenticatedSessionProtocol.SecurePeerSession,
         AuthenticatedSessionProtocol.SecurePeerSession
     > {
@@ -65,11 +65,26 @@ class AuthenticatedSessionProtocolTest {
             verifier,
             trusted,
             ReplayGuard(),
-                timePolicy()
+            timePolicy()
         )
         val initiatorSession = pending.complete(accepted.response, verifier, trusted)
         return initiatorSession to accepted.session
     }
+
+    private fun confirm(
+        initiator: AuthenticatedSessionProtocol.SecurePeerSession,
+        responder: AuthenticatedSessionProtocol.SecurePeerSession
+    ) {
+        val initiatorProof = initiator.createInitiatorKeyConfirmation()
+        val responderProof = responder.acceptInitiatorKeyConfirmation(initiatorProof)
+        val acknowledgement = initiator.acceptResponderKeyConfirmation(responderProof)
+        responder.acceptInitiatorKeyConfirmationAck(acknowledgement)
+    }
+
+    private fun establish(): Pair<
+        AuthenticatedSessionProtocol.SecurePeerSession,
+        AuthenticatedSessionProtocol.SecurePeerSession
+    > = establishUnconfirmed().also { (initiator, responder) -> confirm(initiator, responder) }
 
     @Test
     fun `handshake frames round trip with fixed width framing`() {
@@ -97,6 +112,7 @@ class AuthenticatedSessionProtocolTest {
         val responseFrame = AuthenticatedSessionProtocol.encodeResponseFrame(accepted.response)
         val decodedResponse = AuthenticatedSessionProtocol.decodeResponseFrame(responseFrame)
         val session = pending.complete(decodedResponse, verifier, trusted)
+        confirm(session, accepted.session)
 
         assertContentEquals(
             "codec verified".toByteArray(),
@@ -136,6 +152,7 @@ class AuthenticatedSessionProtocolTest {
                 val response = AuthenticatedSessionProtocol.decodeResponseFrame(responseFrame, provider)
                 val initiatorSession = pending.complete(response, verifier, trusted)
                 try {
+                    confirm(initiatorSession, accepted.session)
                     val message = byteArrayOf(0, 1, 0xff.toByte(), 0x80.toByte(), 42)
                     assertContentEquals(message, accepted.session.decrypt(initiatorSession.encrypt(message)))
                     assertContentEquals(
@@ -244,6 +261,51 @@ class AuthenticatedSessionProtocolTest {
         assertFailsWith<IllegalArgumentException> {
             guard.claim(ByteArray(16) { 3 }, ByteArray(32) { 4 })
         }
+    }
+
+    @Test
+    fun `sessions remain unusable until all three key confirmation messages complete`() {
+        val (initiator, responder) = establishUnconfirmed()
+        try {
+            assertFalse(initiator.isConfirmed)
+            assertFalse(responder.isConfirmed)
+            assertFailsWith<IllegalStateException> { initiator.encrypt(byteArrayOf(1)) }
+            assertFailsWith<IllegalStateException> { responder.decrypt(byteArrayOf(1)) }
+
+            val initiatorProof = initiator.createInitiatorKeyConfirmation()
+            val responderProof = responder.acceptInitiatorKeyConfirmation(initiatorProof)
+            assertFalse(initiator.isConfirmed)
+            assertFalse(responder.isConfirmed)
+            val acknowledgement = initiator.acceptResponderKeyConfirmation(responderProof)
+            assertTrue(initiator.isConfirmed)
+            assertFalse(responder.isConfirmed)
+            assertFailsWith<IllegalStateException> { responder.encrypt(byteArrayOf(2)) }
+
+            responder.acceptInitiatorKeyConfirmationAck(acknowledgement)
+            assertTrue(responder.isConfirmed)
+            assertContentEquals(
+                "confirmed".toByteArray(),
+                responder.decrypt(initiator.encrypt("confirmed".toByteArray()))
+            )
+        } finally {
+            initiator.close()
+            responder.close()
+        }
+    }
+
+    @Test
+    fun `invalid key confirmation closes the pending session`() {
+        val (initiator, responder) = establishUnconfirmed()
+        val tampered = initiator.createInitiatorKeyConfirmation().also {
+            it[0] = (it[0].toInt() xor 1).toByte()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            responder.acceptInitiatorKeyConfirmation(tampered)
+        }
+        assertFalse(responder.isConfirmed)
+        assertFailsWith<IllegalStateException> { responder.encrypt(byteArrayOf(1)) }
+        initiator.close()
+        responder.close()
     }
 
     @Test
