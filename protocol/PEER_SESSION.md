@@ -1,6 +1,6 @@
 # Authenticated peer-session reference v2
 
-Status: shared Kotlin protocol core with JVM reference tests and Android module compilation; native handshake orchestration and Nearby integration are not complete.
+Status: shared Kotlin protocol core, native Android handshake manager, durable native replay/clock state, and typed Expo API are implemented and CI compilation is pending/being validated. Nearby connection lifecycle integration and physical-device validation are not complete.
 
 Ed25519 authenticates the handshake transcript. Fresh X25519 ephemeral key pairs derive session traffic keys. The Ed25519 signing key is never used for key agreement.
 
@@ -14,9 +14,9 @@ The initiator captures `createdAtEpochMs` when creating its hello. The timestamp
 
 - Maximum hello age: 120,000 ms (inclusive).
 - Maximum future clock skew: 30,000 ms (inclusive).
-- Default in-memory replay retention: 151,000 ms, covering maximum age plus future skew and a one-second margin.
+- The reference in-memory replay guard defaults to 151,000 ms, covering maximum age plus future skew and a one-second margin. Android uses a durable encrypted replay store with the same retention contract.
 
-Every replay guard exposes its guaranteed `retentionMillis`. The responder rejects a guard whose declared retention is shorter than the active time policy's maximum age plus future skew plus a one-second margin, before consuming replay state. If the freshness window is customized, the replay guard must declare a matching retention period. Implementations must not overstate their guarantee. The in-memory guard is process-local and does not survive process death. Caller-supplied rollback detection only detects rollback during the lifetime of that policy; it is not a hardware-backed time anchor across reboot.
+Every replay guard exposes its guaranteed `retentionMillis`. The responder rejects a guard whose declared retention is shorter than the active time policy's maximum age plus future skew plus a one-second margin, before consuming replay state. If the freshness window is customized, the replay guard must declare a matching retention period. Implementations must not overstate their guarantee. The JVM reference in-memory guard is process-local and does not survive process death. Android's native guard persists replay claims in an AES-GCM-encrypted AtomicFile protected by an Android Keystore key. It retains claims for the configured freshness window, persists the last observed epoch, rejects clock rollback, and fails closed when its bounded 8,192-entry capacity is full. The native clock persists the greatest observed system epoch across ordinary restarts/reboots. This detects rollback relative to the persisted value; it is not a trusted UTC source, cannot defend against privileged restoration of app data and Keystore state together, and a malicious forward clock jump can cause fail-closed lockout.
 
 ## Handshake wire framing
 
