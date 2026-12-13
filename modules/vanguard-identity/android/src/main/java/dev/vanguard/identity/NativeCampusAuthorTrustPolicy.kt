@@ -27,12 +27,6 @@ internal class NativeCampusAuthorTrustPolicy(
     allowedClockSkewMillis = allowedClockSkewMillis
   )
   private val store = NativeAuthorRegistryStore(context, campusId)
-  private val campusId = campusId
-  private val allowedClockSkewMillis = allowedClockSkewMillis
-
-  init {
-    require(allowedClockSkewMillis >= 0) { "Clock skew must be non-negative" }
-  }
 
   /**
    * Verifies before persistence. Same-sequence different signed content
