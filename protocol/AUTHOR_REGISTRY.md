@@ -103,15 +103,18 @@ Implemented in the TypeScript/Expo client:
 
 Native Android progress:
 
-- A Kotlin snapshot verifier now parses the v1 wire shape, reconstructs Vanguard's canonical unsigned message, verifies Ed25519 with Bouncy Castle, and enforces campus, timestamp, size, key-order, and status constraints.
+- A Kotlin snapshot verifier parses the v1 wire shape, reconstructs Vanguard canonical JSON, verifies Ed25519 with Bouncy Castle, and enforces campus, timestamp, size, key-order, and status constraints. It also requires the complete incoming snapshot to match the canonical wire representation, rejecting duplicate-key and non-canonical JSON encodings.
 - Its trust root is a native BuildConfig field populated from the Gradle property `vanguardRegistryServerPublicKey`; an empty default fails closed. The key is not accepted from JavaScript or the snapshot.
-- The native verifier is not yet composed into a native author-trust policy or peer handshake. It does not persist sequence state, detect equivocation across restarts, or provide rollback-resistant time.
+- A native author-trust policy verifies snapshots before installation and re-verifies the stored snapshot before author trust decisions.
+- The latest accepted snapshot and same-sequence conflict marker are stored in an AES-GCM-encrypted AtomicFile under `noBackupFilesDir`, with an Android Keystore key. Lower sequences are rejected; a different valid signed snapshot at the same sequence records equivocation; only a strictly newer verified snapshot resolves it.
+- Corrupt or undecryptable state fails closed. The store is excluded from ordinary backup, but it is not rollback-proof against a privileged attacker restoring an older app-private file while retaining device-key access.
+- This native policy is not yet composed into the peer handshake manager. Cross-reboot rollback-resistant time anchoring remains unavailable.
 
 Not yet implemented:
 
 - Authenticated enrollment challenge and proof-of-possession endpoint.
 - Server-side key registry and signing-key custody.
 - Snapshot issuance, distribution, key rotation, and revocation publication.
-- Native monotonic sequence/equivocation persistence and native trust-policy composition.
+- Server-side enrollment, snapshot issuance, distribution, rotation, and revocation APIs.
 - Rollback-resistant time anchoring across device reboots.
 - Supabase event ingestion, acknowledgements, and PlugScore projection integration.
