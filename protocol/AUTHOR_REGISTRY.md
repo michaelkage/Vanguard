@@ -108,13 +108,13 @@ Native Android progress:
 - A native author-trust policy verifies snapshots before installation and re-verifies the stored snapshot before author trust decisions.
 - The latest accepted snapshot and same-sequence conflict marker are stored in an AES-GCM-encrypted AtomicFile under `noBackupFilesDir`, with an Android Keystore key. Lower sequences are rejected; a different valid signed snapshot at the same sequence records equivocation; only a strictly newer verified snapshot resolves it.
 - Corrupt or undecryptable state fails closed. The store is excluded from ordinary backup, but it is not rollback-proof against a privileged attacker restoring an older app-private file while retaining device-key access.
-- This native policy is not yet composed into the peer handshake manager. Cross-reboot rollback-resistant time anchoring remains unavailable.
+- The native policy is composed into `NativePeerHandshakeManager`; JavaScript cannot supply an author-trust boolean.
+- Native registry state is excluded from ordinary backup, but a privileged attacker restoring app data and Keystore state together may roll it back. The native persistent epoch clock detects rollback relative to the greatest observed system time across ordinary restarts/reboots; it is not a trusted UTC source or hardware-backed time anchor.
 
 Not yet implemented:
 
 - Authenticated enrollment challenge and proof-of-possession endpoint.
 - Server-side key registry and signing-key custody.
 - Snapshot issuance, distribution, key rotation, and revocation publication.
-- Server-side enrollment, snapshot issuance, distribution, rotation, and revocation APIs.
-- Rollback-resistant time anchoring across device reboots.
+- A hardware-backed trusted UTC source or rollback-resistant time anchor against privileged app-data/Keystore restoration.
 - Supabase event ingestion, acknowledgements, and PlugScore projection integration.
