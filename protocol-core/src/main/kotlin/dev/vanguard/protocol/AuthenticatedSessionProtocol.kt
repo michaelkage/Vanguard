@@ -48,11 +48,12 @@ object AuthenticatedSessionProtocol {
     const val MAX_PLAINTEXT_BYTES = MAX_PACKET_BYTES - PACKET_HEADER_BYTES - GCM_TAG_BYTES
     private const val TRAFFIC_KEY_BYTES = 32
     private const val NONCE_PREFIX_BYTES = 4
-    private const val HKDF_OUTPUT_BYTES = 2 * (TRAFFIC_KEY_BYTES + NONCE_PREFIX_BYTES)
+    private const val HKDF_OUTPUT_BYTES = 2 * (TRAFFIC_KEY_BYTES + NONCE_PREFIX_BYTES) + TRAFFIC_KEY_BYTES
     private const val HELLO_DOMAIN = "VANGUARD_PEER_HELLO_V2"
     private const val RESPONSE_DOMAIN = "VANGUARD_PEER_RESPONSE_V2"
     private const val KEY_DERIVATION_DOMAIN = "VANGUARD_PEER_TRAFFIC_KEYS_V2"
     private const val PACKET_DOMAIN = "VANGUARD_PEER_PACKET_V2"
+    private const val KEY_CONFIRMATION_DOMAIN = "VANGUARD_PEER_KEY_CONFIRM_V1"
     private val HANDSHAKE_MAGIC = byteArrayOf(0x56, 0x47, 0x48, 0x32)
 
     private val random = SecureRandom()
@@ -643,6 +644,10 @@ object AuthenticatedSessionProtocol {
             )
             val responderToInitiatorPrefix = output.copyOfRange(
                 responderToInitiatorOffset + TRAFFIC_KEY_BYTES,
+                responderToInitiatorOffset + TRAFFIC_KEY_BYTES + NONCE_PREFIX_BYTES
+            )
+            val confirmationKey = output.copyOfRange(
+                2 * (TRAFFIC_KEY_BYTES + NONCE_PREFIX_BYTES),
                 HKDF_OUTPUT_BYTES
             )
 
@@ -655,7 +660,9 @@ object AuthenticatedSessionProtocol {
                     transcriptHash.copyOf(),
                     "i2r",
                     "r2i",
-                    remoteIdentityPublicKey
+                    remoteIdentityPublicKey,
+                    confirmationKey,
+                    isInitiator = true
                 )
             } else {
                 SecurePeerSession(
@@ -666,7 +673,9 @@ object AuthenticatedSessionProtocol {
                     transcriptHash.copyOf(),
                     "r2i",
                     "i2r",
-                    remoteIdentityPublicKey
+                    remoteIdentityPublicKey,
+                    confirmationKey,
+                    isInitiator = false
                 )
             }
         } finally {
@@ -760,18 +769,70 @@ object AuthenticatedSessionProtocol {
         private val transcriptHash: ByteArray,
         private val sendDirection: String,
         private val receiveDirection: String,
-        private val remoteIdentityKey: ByteArray
+        private val remoteIdentityKey: ByteArray,
+        private val confirmationKey: ByteArray,
+        private val isInitiator: Boolean
     ) : AutoCloseable {
         val remoteIdentityPublicKeySpki: ByteArray
             get() = remoteIdentityKey.copyOf()
 
         private var sendSequence = 0L
         private var receiveSequence = 0L
+        private var confirmationSent = false
+        private var peerConfirmationVerified = false
         private var closed = false
+
+        @Synchronized
+        fun createKeyConfirmation(): ByteArray {
+            checkOpen()
+            check(!confirmationSent) { "Local key confirmation has already been sent" }
+            val role = if (isInitiator) "initiator" else "responder"
+            val message = encodeFields(
+                KEY_CONFIRMATION_DOMAIN.toByteArray(Charsets.US_ASCII),
+                transcriptHash,
+                role.toByteArray(Charsets.US_ASCII)
+            )
+            val proof = Mac.getInstance("HmacSHA256").run {
+                init(SecretKeySpec(confirmationKey, "HmacSHA256"))
+                doFinal(message)
+            }
+            message.fill(0)
+            confirmationSent = true
+            return proof
+        }
+
+        @Synchronized
+        fun verifyPeerKeyConfirmation(proof: ByteArray) {
+            checkOpen()
+            check(!peerConfirmationVerified) { "Peer key confirmation has already been verified" }
+            require(proof.size == 32) { "Invalid peer key-confirmation length" }
+            val peerRole = if (isInitiator) "responder" else "initiator"
+            val message = encodeFields(
+                KEY_CONFIRMATION_DOMAIN.toByteArray(Charsets.US_ASCII),
+                transcriptHash,
+                peerRole.toByteArray(Charsets.US_ASCII)
+            )
+            val expected = try {
+                Mac.getInstance("HmacSHA256").run {
+                    init(SecretKeySpec(confirmationKey, "HmacSHA256"))
+                    doFinal(message)
+                }
+            } finally {
+                message.fill(0)
+            }
+            val valid = MessageDigest.isEqual(expected, proof)
+            expected.fill(0)
+            require(valid) { "Peer key confirmation is invalid" }
+            peerConfirmationVerified = true
+        }
+
+        val isKeyConfirmed: Boolean
+            @Synchronized get() = !closed && confirmationSent && peerConfirmationVerified
 
         @Synchronized
         fun encrypt(plaintext: ByteArray): ByteArray {
             checkOpen()
+            check(isKeyConfirmed) { "Peer session key confirmation is incomplete" }
             require(plaintext.size <= MAX_PLAINTEXT_BYTES) { "Peer-session plaintext exceeds packet limit" }
             check(sendSequence < Long.MAX_VALUE) { "Peer-session send sequence exhausted" }
             val sequence = sendSequence
@@ -802,6 +863,7 @@ object AuthenticatedSessionProtocol {
         @Synchronized
         fun decrypt(packet: ByteArray): ByteArray {
             checkOpen()
+            check(isKeyConfirmed) { "Peer session key confirmation is incomplete" }
             require(packet.size in (PACKET_HEADER_BYTES + GCM_TAG_BYTES)..MAX_PACKET_BYTES) {
                 "Peer-session packet has an invalid length"
             }
@@ -852,6 +914,7 @@ object AuthenticatedSessionProtocol {
             receiveNoncePrefix.fill(0)
             transcriptHash.fill(0)
             remoteIdentityKey.fill(0)
+            confirmationKey.fill(0)
         }
 
         private fun checkOpen() {
