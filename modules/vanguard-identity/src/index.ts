@@ -15,7 +15,7 @@ interface NativeVanguardIdentity {
   verifyBytes(publicKey: string, messageBase64Url: string, signature: string): Promise<boolean>;
   deleteIdentity(): Promise<boolean>;
   configurePeerSessions(campusId: string, maxSnapshotAgeMillis: number): Promise<string>;
-  installAuthorRegistrySnapshot(snapshotJson: string): Promise<string>;
+  installAuthorRegistrySnapshot(snapshotJson: string): Promise<"INSTALLED" | "UNCHANGED" | "STALE" | "CONFLICT">;
   beginPeerHandshake(): Promise<{ handle: string; hello: string }>;
   acceptPeerHandshakeHello(helloFrame: string): Promise<{ handle: string; response: string }>;
   completePeerHandshake(handle: string, responseFrame: string): Promise<string>;
@@ -76,6 +76,7 @@ function decodeBase64Url(value: string): Uint8Array {
     if (bits >= 8) {
       bits -= 8;
       output[offset++] = (accumulator >>> bits) & 0xff;
+      accumulator &= (1 << bits) - 1;
     }
   }
   if (bits > 0 && (accumulator & ((1 << bits) - 1)) !== 0) {
@@ -114,9 +115,7 @@ export const VanguardPeerSessions = {
     NativeIdentity.configurePeerSessions(campusId, maxSnapshotAgeMillis),
   installAuthorRegistrySnapshot: (snapshotJson: string): Promise<
     "INSTALLED" | "UNCHANGED" | "STALE" | "CONFLICT"
-  > => NativeIdentity.installAuthorRegistrySnapshot(snapshotJson) as Promise<
-    "INSTALLED" | "UNCHANGED" | "STALE" | "CONFLICT"
-  >,
+  > => NativeIdentity.installAuthorRegistrySnapshot(snapshotJson),
   begin: (): Promise<{ handle: string; hello: string }> => NativeIdentity.beginPeerHandshake(),
   acceptHello: (helloFrame: string): Promise<{ handle: string; response: string }> =>
     NativeIdentity.acceptPeerHandshakeHello(helloFrame),
