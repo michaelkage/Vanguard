@@ -67,6 +67,10 @@ class AuthenticatedSessionProtocolTest {
                 timePolicy()
         )
         val initiatorSession = pending.complete(accepted.response, verifier, trusted)
+        val initiatorProof = initiatorSession.createKeyConfirmation()
+        accepted.session.verifyPeerKeyConfirmation(initiatorProof)
+        val responderProof = accepted.session.createKeyConfirmation()
+        initiatorSession.verifyPeerKeyConfirmation(responderProof)
         return initiatorSession to accepted.session
     }
 
@@ -197,6 +201,43 @@ class AuthenticatedSessionProtocolTest {
         assertFailsWith<IllegalArgumentException> {
             guard.claim(ByteArray(16) { 3 }, ByteArray(32) { 4 })
         }
+    }
+
+    @Test
+    fun `application traffic is blocked until both key confirmations verify`() {
+        val initiator = TestIdentity()
+        val responder = TestIdentity()
+        val pending = AuthenticatedSessionProtocol.begin(initiator, timePolicy())
+        val accepted = AuthenticatedSessionProtocol.accept(
+            pending.hello, responder, verifier, trusted, ReplayGuard(), timePolicy()
+        )
+        val initiatorSession = pending.complete(accepted.response, verifier, trusted)
+
+        assertFailsWith<IllegalStateException> {
+            initiatorSession.encrypt("too early".toByteArray())
+        }
+        val initiatorProof = initiatorSession.createKeyConfirmation()
+        assertFailsWith<IllegalArgumentException> {
+            accepted.session.verifyPeerKeyConfirmation(initiatorProof.copyOf().also {
+                it[0] = (it[0].toInt() xor 1).toByte()
+            })
+        }
+        accepted.session.verifyPeerKeyConfirmation(initiatorProof)
+        assertFailsWith<IllegalStateException> {
+            accepted.session.encrypt("responder not confirmed yet".toByteArray())
+        }
+        val responderProof = accepted.session.createKeyConfirmation()
+        initiatorSession.verifyPeerKeyConfirmation(responderProof)
+
+        assertTrue(initiatorSession.isKeyConfirmed)
+        assertTrue(accepted.session.isKeyConfirmed)
+        assertContentEquals(
+            "confirmed".toByteArray(),
+            accepted.session.decrypt(initiatorSession.encrypt("confirmed".toByteArray()))
+        )
+        initiatorSession.close()
+        accepted.session.close()
+        pending.close()
     }
 
     @Test
