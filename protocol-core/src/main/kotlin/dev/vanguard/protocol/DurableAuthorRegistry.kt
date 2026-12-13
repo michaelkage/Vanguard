@@ -53,12 +53,12 @@ class DurableAuthorRegistry(
         require(campusId.matches(Regex("^[a-z0-9][a-z0-9._-]{0,63}$"))) {
             "Invalid registry campus ID"
         }
-        require(sequence > 0) { "Registry sequence must be positive" }
+        require(sequence in 1..MAX_SAFE_INTEGER) { "Registry sequence must be a positive safe integer" }
         require(canonicalSnapshotJson.isNotEmpty() &&
             canonicalSnapshotJson.toByteArray(StandardCharsets.UTF_8).size <= MAX_SNAPSHOT_BYTES) {
             "Registry snapshot must be between 1 byte and 8 MiB"
         }
-        require(installedAtEpochMs >= 0) { "Registry installation time must be non-negative" }
+        require(installedAtEpochMs in 0..MAX_SAFE_INTEGER) { "Registry installation time must be a non-negative safe integer" }
 
         val digest = sha256Hex(canonicalSnapshotJson)
         val incoming = RegistrySnapshotRecord(
@@ -101,9 +101,10 @@ class DurableAuthorRegistry(
     private fun sha256Hex(value: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray(StandardCharsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     companion object {
         const val MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
+        private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
     }
 }
