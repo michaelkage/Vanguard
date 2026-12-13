@@ -16,9 +16,9 @@ import java.security.spec.X509EncodedKeySpec
  * The registry signing key is a build-time native pin, not a value read from
  * the snapshot or supplied by JavaScript. An empty pin disables trust.
  *
- * This class intentionally does not persist sequence state. Until the native
- * monotonic store is composed, callers must not use this as a complete
- * rollback/equivocation-resistant author policy.
+ * This verifier is deliberately stateless. Production trust decisions must go
+ * through NativeCampusAuthorTrustPolicy, which composes this verifier with
+ * durable monotonic sequence/equivocation state and fail-closed author lookup.
  */
 internal class NativeAuthorRegistryVerifier(
   private val pinnedServerPublicKey: String = BuildConfig.VANGUARD_REGISTRY_SERVER_PUBLIC_KEY,
