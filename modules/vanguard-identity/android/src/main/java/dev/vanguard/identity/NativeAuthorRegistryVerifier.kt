@@ -53,7 +53,7 @@ internal class NativeAuthorRegistryVerifier(
     val root = tokener.nextValue() as? JSONObject
       ?: throw IllegalArgumentException("Author registry snapshot must be an object")
     require(tokener.nextClean() == 0.toChar()) { "Unexpected trailing author registry data" }
-    require(root.keySet() == ROOT_KEYS) {
+    require(objectKeys(root) == ROOT_KEYS) {
       "Author registry snapshot contains missing or unexpected fields"
     }
 
@@ -93,7 +93,7 @@ internal class NativeAuthorRegistryVerifier(
     for (index in 0 until authorsJson.length()) {
       val entry = authorsJson.get(index) as? JSONObject
         ?: throw IllegalArgumentException("Author registry entry must be an object")
-      require(entry.keySet() == AUTHOR_KEYS) {
+      require(objectKeys(entry) == AUTHOR_KEYS) {
         "Author registry entry contains missing or unexpected fields"
       }
       val publicKey = entry.get("publicKey") as? String
@@ -127,6 +127,19 @@ internal class NativeAuthorRegistryVerifier(
       append(",\"issuedAtEpochMs\":").append(issuedAt)
       append(",\"sequence\":").append(sequence)
       append(",\"version\":1}")
+    }
+    val canonicalSnapshot = buildString {
+      append("{\"authors\":[")
+      append(canonicalAuthors)
+      append("],\"campusId\":\"").append(snapshotCampus)
+      append("\",\"expiresAtEpochMs\":").append(expiresAt)
+      append(",\"issuedAtEpochMs\":").append(issuedAt)
+      append(",\"sequence\":").append(sequence)
+      append(",\"signature\":\"").append(signatureEncoded)
+      append("\",\"version\":1}")
+    }
+    require(snapshotJson == canonicalSnapshot) {
+      "Author registry snapshot must use Vanguard canonical JSON encoding"
     }
     val message = (SIGNATURE_DOMAIN + canonicalUnsigned).toByteArray(StandardCharsets.UTF_8)
     val serverKeyBytes = decodeCanonical(pinnedServerPublicKey)
@@ -182,6 +195,13 @@ internal class NativeAuthorRegistryVerifier(
     val encoded = Base64.encodeToString(decoded, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     require(encoded == value) { "Non-canonical base64url encoding" }
     return decoded
+  }
+
+  private fun objectKeys(value: JSONObject): Set<String> {
+    val result = HashSet<String>()
+    val iterator = value.keys()
+    while (iterator.hasNext()) result.add(iterator.next())
+    return result
   }
 
   companion object {
