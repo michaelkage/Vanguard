@@ -16,7 +16,10 @@ object VanguardStorage {
                 VanguardDatabase::class.java,
                 DATABASE_NAME
             )
-                .addMigrations(VanguardDatabase.MIGRATION_1_2)
+                .addMigrations(
+                    VanguardDatabase.MIGRATION_1_2,
+                    VanguardDatabase.MIGRATION_2_3
+                )
                 .build()
                 .also { instance = it }
         }
