@@ -154,8 +154,12 @@ internal class NativePeerHandshakeManager(
       val session = pending.pending.complete(response, verifier, authorTrust)
       try {
         val proof = session.createInitiatorKeyConfirmation()
-        putPending(handle, Entry.InitiatorAwaitingResponderProof(session, deadline()))
-        encode(proof)
+        try {
+          putPending(handle, Entry.InitiatorAwaitingResponderProof(session, deadline()))
+          encode(proof)
+        } finally {
+          proof.fill(0)
+        }
       } catch (error: Throwable) {
         session.close()
         throw error
@@ -177,7 +181,11 @@ internal class NativePeerHandshakeManager(
     try {
       val response = entry.session.acceptInitiatorKeyConfirmation(proof)
       putPending(handle, Entry.ResponderAwaitingInitiatorAck(entry.session, deadline()))
-      encode(response)
+      try {
+        encode(response)
+      } finally {
+        response.fill(0)
+      }
     } catch (error: Throwable) {
       entries.remove(handle)
       entry.session.close()
@@ -195,7 +203,11 @@ internal class NativePeerHandshakeManager(
     try {
       val acknowledgement = entry.session.acceptResponderKeyConfirmation(proof)
       putPending(handle, Entry.InitiatorAwaitingConfirmationDelivery(entry.session, deadline()))
-      encode(acknowledgement)
+      try {
+        encode(acknowledgement)
+      } finally {
+        acknowledgement.fill(0)
+      }
     } catch (error: Throwable) {
       entries.remove(handle)
       entry.session.close()
@@ -249,10 +261,15 @@ internal class NativePeerHandshakeManager(
     pruneExpired()
     val entry = requireEntry<Entry.Active>(handle)
     val packet = decode(packetEncoded, AuthenticatedSessionProtocol.MAX_PACKET_BYTES)
-    try {
-      encode(entry.session.decrypt(packet))
+    val plaintext = try {
+      entry.session.decrypt(packet)
     } finally {
       packet.fill(0)
+    }
+    try {
+      encode(plaintext)
+    } finally {
+      plaintext.fill(0)
     }
   }
 
