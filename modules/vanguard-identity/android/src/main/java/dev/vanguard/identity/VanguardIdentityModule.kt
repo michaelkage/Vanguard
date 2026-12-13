@@ -28,6 +28,12 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class VanguardIdentityModule : Module() {
+  @Volatile private var peerHandshakeManager: NativePeerHandshakeManager? = null
+  private val peerHandshakeLock = Any()
+
+  private fun requirePeerHandshakeManager(): NativePeerHandshakeManager =
+    peerHandshakeManager ?: throw IllegalStateException("Peer sessions are not configured")
+
   override fun definition() = ModuleDefinition {
     Name("VanguardIdentity")
 
@@ -68,7 +74,87 @@ class VanguardIdentityModule : Module() {
       val context = requireNotNull(appContext.reactContext) {
         "Vanguard identity requires an active Android application context"
       }.applicationContext
+      synchronized(peerHandshakeLock) {
+        peerHandshakeManager?.close()
+        peerHandshakeManager = null
+      }
       IdentityKeyStore(context).deleteIdentity()
+    }
+
+    AsyncFunction("configurePeerSessions") { campusId: String, maxSnapshotAgeMillis: Double ->
+      require(maxSnapshotAgeMillis.isFinite() && maxSnapshotAgeMillis >= 1.0 &&
+        maxSnapshotAgeMillis <= 9_007_199_254_740_991.0 &&
+        maxSnapshotAgeMillis % 1.0 == 0.0) {
+        "Invalid author registry maximum snapshot age"
+      }
+      val context = requireNotNull(appContext.reactContext) {
+        "Vanguard peer sessions require an active Android application context"
+      }.applicationContext
+      synchronized(peerHandshakeLock) {
+        peerHandshakeManager?.close()
+        NativePeerHandshakeManager(context, campusId, maxSnapshotAgeMillis.toLong()).also {
+          peerHandshakeManager = it
+          it.localIdentityPublicKey()
+        }
+      }
+    }
+
+    AsyncFunction("installAuthorRegistrySnapshot") { snapshotJson: String ->
+      requirePeerHandshakeManager().installAuthorRegistrySnapshot(snapshotJson)
+    }
+
+    AsyncFunction("beginPeerHandshake") {
+      requirePeerHandshakeManager().begin()
+    }
+
+    AsyncFunction("acceptPeerHandshakeHello") { helloFrame: String ->
+      requirePeerHandshakeManager().acceptHello(helloFrame)
+    }
+
+    AsyncFunction("completePeerHandshake") { handle: String, responseFrame: String ->
+      requirePeerHandshakeManager().completeInitiator(handle, responseFrame)
+    }
+
+    AsyncFunction("acceptPeerKeyConfirmation") { handle: String, proof: String ->
+      requirePeerHandshakeManager().acceptInitiatorConfirmation(handle, proof)
+    }
+
+    AsyncFunction("completePeerKeyConfirmation") { handle: String, proof: String ->
+      requirePeerHandshakeManager().completeResponderConfirmation(handle, proof)
+    }
+
+    AsyncFunction("markPeerKeyConfirmationSent") { handle: String ->
+      requirePeerHandshakeManager().markInitiatorConfirmationSent(handle)
+    }
+
+    AsyncFunction("ackPeerKeyConfirmation") { handle: String, acknowledgement: String ->
+      requirePeerHandshakeManager().acceptInitiatorAck(handle, acknowledgement)
+    }
+
+    AsyncFunction("encryptPeerPacket") { handle: String, plaintext: String ->
+      requirePeerHandshakeManager().encrypt(handle, plaintext)
+    }
+
+    AsyncFunction("decryptPeerPacket") { handle: String, packet: String ->
+      requirePeerHandshakeManager().decrypt(handle, packet)
+    }
+
+    AsyncFunction("cancelPeerHandshake") { handle: String ->
+      requirePeerHandshakeManager().cancel(handle)
+    }
+
+    AsyncFunction("closePeerSessions") {
+      synchronized(peerHandshakeLock) {
+        peerHandshakeManager?.close()
+        peerHandshakeManager = null
+      }
+    }
+
+    OnDestroy {
+      synchronized(peerHandshakeLock) {
+        peerHandshakeManager?.close()
+        peerHandshakeManager = null
+      }
     }
   }
 }
