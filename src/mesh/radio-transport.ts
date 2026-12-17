@@ -7,9 +7,9 @@ import type {
   NearbyTransport,
   TransportState
 } from "./transport";
-import type { RadioConnectionRequest, RadioPeer, RadioBytes } from "../../modules/vanguard-radio/src";
+import type { RadioConnectionRequest, RadioBytes } from "../../modules/vanguard-radio/src";
 
-const radio = requireNativeModule<typeof import("../../modules/vanguard-radio/src").VanguardRadio extends never ? never : NativeRadio>("VanguardRadio");
+const radio = requireNativeModule<NativeRadio>("VanguardRadio");
 type NativeRadio = {
   getMissingPermissions(): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
