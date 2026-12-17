@@ -370,11 +370,14 @@ class VanguardRadioModule : Module() {
                 val address = device.deviceAddress ?: return@forEach
                 present.add(address)
                 wifiPeers[address] = device
-                emitPeerFound("wifi_direct", address, device.deviceName ?: "Wi-Fi Direct device")
               }
-              wifiPeers.keys.toList().filter { it !in present }.forEach { address ->
+              wifiAdvertisedPeers.toList().filter { it !in present }.forEach { address ->
+                if (wifiAdvertisedPeers.remove(address)) {
+                  sendEvent("onPeerLost", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$address"))
+                }
                 wifiPeers.remove(address)
-                sendEvent("onPeerLost", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$address"))
+                wifiServiceNames.remove(address)
+                wifiServiceTxtRecords.remove(address)
               }
             }
           }
