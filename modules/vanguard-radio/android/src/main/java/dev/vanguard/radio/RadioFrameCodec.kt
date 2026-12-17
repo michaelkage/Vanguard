@@ -28,7 +28,9 @@ internal object RadioFrameCodec {
       throw IOException("Invalid Vanguard radio frame length: $length")
     }
 
-    return ByteArray(length).also(input::readFully)
+    val payload = ByteArray(length)
+    input.readFully(payload)
+    return payload
   }
 
   fun writeFrame(output: DataOutputStream, payload: ByteArray) {
