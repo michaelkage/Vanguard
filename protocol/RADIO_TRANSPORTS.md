@@ -4,7 +4,7 @@ Status: native Bluetooth Classic and Wi-Fi Direct socket implementations are pre
 
 ## Bluetooth Classic
 
-- Uses Android `BluetoothAdapter` discovery and secure RFCOMM sockets.
+- Uses Android `BluetoothAdapter` discovery, SDP service-UUID filtering, and secure RFCOMM sockets. Devices are surfaced as Vanguard peers only after their SDP record advertises Vanguard's fixed RFCOMM service UUID.
 - Both devices use the same fixed Vanguard RFCOMM service UUID.
 - A listening device starts an RFCOMM server socket.
 - The app requests temporary system-level discoverability (default five minutes); Android displays its own consent dialog. The native call waits for the Activity result and starts the RFCOMM listener only after the user approves. A decline rejects advertising startup.
@@ -14,8 +14,9 @@ Status: native Bluetooth Classic and Wi-Fi Direct socket implementations are pre
 
 ## Wi-Fi Direct
 
-- Uses `WifiP2pManager` for native peer discovery, group negotiation and connection-state callbacks.
-- The group owner opens a TCP server socket on port 39417; the other peer connects to the negotiated group-owner address.
+- Uses `WifiP2pManager` with DNS-SD service advertisement and discovery. Only devices advertising the Vanguard `_vanguard._tcp` service with protocol version 1 and the expected TCP port are surfaced as Vanguard peers.
+- Uses native peer discovery, group negotiation and connection-state callbacks.
+- The group owner opens a TCP server socket on port 39417; the other peer connects to the negotiated group-owner address after discovering the Vanguard DNS-SD service.
 - The client retries socket connection while the group-owner listener starts.
 - The group-owner side surfaces accepted TCP sockets as pending connection requests; app approval is required before the stream is attached.
 - Wi-Fi Direct discovery and group formation do not require a wireless router or internet connection. Device/OEM support and Android permission policy still apply.
@@ -49,7 +50,7 @@ Android may suspend background discovery and sockets when the app is backgrounde
 ## Validation still required
 
 - CI compilation, Expo module autolinking, and the native frame-codec JVM tests (fragmented reads, maximum frame, malformed lengths, and truncation).
-- Android instrumentation tests for request expiry, teardown, permission revocation, and concurrent socket behavior.
+- Android instrumentation tests for request expiry, teardown, permission revocation, concurrent socket behavior, and DNS-SD/SDP discovery callbacks.
 - Two physical Android devices for Bluetooth discovery, pairing, RFCOMM accept/reject, fragmented stream reads, reconnect, and radio toggling.
 - Two physical Android devices for Wi-Fi Direct discovery, both group-owner roles, TCP startup races, accept/reject, reconnect, and disconnect cleanup.
 - Real-device end-to-end authenticated handshake, key confirmation, encrypted packet exchange and transport-delivery semantics before private application traffic is enabled.
