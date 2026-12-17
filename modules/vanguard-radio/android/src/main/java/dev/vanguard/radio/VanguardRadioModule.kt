@@ -513,6 +513,7 @@ class VanguardRadioModule : Module() {
   private fun connectWifiDirect(deviceAddress: String) {
     val (manager, channel) = wifi()
     require(deviceAddress.matches(Regex("(?i)^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) { "Invalid Wi-Fi Direct device address" }
+    require(deviceAddress in wifiAdvertisedPeers) { "Wi-Fi Direct peer does not advertise Vanguard service v1" }
     val peer = wifiPeers[deviceAddress] ?: error("Wi-Fi Direct peer is not in the current discovery results")
     val config = WifiP2pConfig().apply { this.deviceAddress = peer.deviceAddress }
     requestedWifiPeerId = "p2p:$deviceAddress"
@@ -624,6 +625,8 @@ class VanguardRadioModule : Module() {
     if (manager != null && channel != null) {
       try {
         manager.stopPeerDiscovery(channel, null)
+        manager.clearServiceRequests(channel, null)
+        manager.clearLocalServices(channel, null)
         manager.removeGroup(channel, null)
       } catch (_: Exception) {}
     }
@@ -632,6 +635,17 @@ class VanguardRadioModule : Module() {
     }
     wifiReceiver = null
     wifiReceiverRegistered = false
+    synchronized(lock) {
+      wifiServiceRequest = null
+      wifiLocalService = null
+      wifiServiceRequestPending = false
+    }
+    wifiAdvertisedPeers.toList().forEach { address ->
+      sendEvent("onPeerLost", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$address"))
+    }
+    wifiAdvertisedPeers.clear()
+    wifiServiceNames.clear()
+    wifiServiceTxtRecords.clear()
     wifiPeers.clear()
     requestedWifiPeerId = null
     pending.entries.filter { it.value.transport == "wifi_direct" }.forEach { rejectConnection(it.key) }
@@ -831,6 +845,7 @@ class VanguardRadioModule : Module() {
     private const val SERVICE_NAME = "Vanguard Secure Radio"
     private val SERVICE_UUID: UUID = UUID.fromString("a12f5c30-6f2d-4e9b-9f72-5d8f6b2a1c40")
     private const val WIFI_PORT = 39_417
+    private const val WIFI_SERVICE_TYPE = "_vanguard._tcp"
     private const val MAX_PACKET_BYTES = 24 * 1024
     private const val APPROVAL_TIMEOUT_MS = 30_000L
     private const val MAX_PENDING_CONNECTIONS = 16
