@@ -48,7 +48,8 @@ interface NativeRadioModule {
 }
 
 const native = requireNativeModule<NativeRadioModule>("VanguardRadio");
-const emitter = new EventEmitter(native as never);
+interface NativeEventEmitter { addListener<T>(eventName: string, listener: (event: T) => void): { remove(): void } }
+const emitter = new EventEmitter(native as never) as unknown as NativeEventEmitter;
 
 export const VanguardRadio = {
   getMissingPermissions: () => native.getMissingPermissions(),
