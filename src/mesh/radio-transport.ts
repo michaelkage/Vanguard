@@ -46,8 +46,6 @@ export class AndroidRadioTransport implements NearbyTransport {
   private readonly subscriptions: Array<{ remove(): void }>;
   private readonly native: NativeRadio;
   private readonly emitter: NativeEventEmitter;
-  private readonly native: NativeRadio;
-  private readonly emitter: NativeEventEmitter;
 
   constructor() {
     if (Platform.OS !== "android") throw new Error("AndroidRadioTransport is Android-only");
