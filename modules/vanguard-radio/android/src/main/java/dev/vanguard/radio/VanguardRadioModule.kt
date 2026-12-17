@@ -398,15 +398,116 @@ class VanguardRadioModule : Module() {
     wifiReceiverRegistered = true
   }
 
-  private fun startWifiDirectDiscovery() {
+  private fun startWifiDirectAdvertising(endpointName: String, promise: Promise) {
     val (manager, channel) = wifi()
     ensureWifiReceiver(manager, channel)
-    manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
+    val instanceName = endpointName.trim()
+      .replace(Regex("[^A-Za-z0-9 _-]"), "")
+      .take(48)
+      .ifBlank { "Vanguard" }
+    val serviceInfo = WifiP2pDnsSdServiceInfo.newInstance(
+      instanceName,
+      WIFI_SERVICE_TYPE,
+      mapOf("protocol" to "vanguard", "version" to "1", "port" to WIFI_PORT.toString())
+    )
+    manager.clearLocalServices(channel, object : WifiP2pManager.ActionListener {
+      override fun onSuccess() {
+        manager.addLocalService(channel, serviceInfo, object : WifiP2pManager.ActionListener {
+          override fun onSuccess() {
+            synchronized(lock) { wifiLocalService = serviceInfo }
+            sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "advertising"))
+            promise.resolve(null)
+          }
+          override fun onFailure(reason: Int) {
+            promise.reject("ERR_WIFI_DIRECT_ADVERTISE", "addLocalService failed: $reason", null)
+          }
+        })
+      }
+      override fun onFailure(reason: Int) {
+        promise.reject("ERR_WIFI_DIRECT_ADVERTISE", "clearLocalServices failed: $reason", null)
+      }
+    })
+  }
+
+  private fun startWifiDirectDiscovery(promise: Promise) {
+    val (manager, channel) = wifi()
+    ensureWifiReceiver(manager, channel)
+    manager.setDnsSdResponseListeners(
+      channel,
+      object : WifiP2pManager.DnsSdServiceResponseListener {
+        override fun onDnsSdServiceAvailable(
+          instanceName: String,
+          registrationType: String,
+          sourceDevice: WifiP2pDevice
+        ) {
+          if (!registrationType.startsWith(WIFI_SERVICE_TYPE)) return
+          val address = sourceDevice.deviceAddress ?: return
+          wifiPeers[address] = sourceDevice
+          wifiServiceNames[address] = instanceName
+          emitWifiPeerIfVerified(address)
+        }
+      },
+      object : WifiP2pManager.DnsSdTxtRecordListener {
+        override fun onDnsSdTxtRecordAvailable(
+          fullDomainName: String,
+          txtRecord: Map<String, String>,
+          sourceDevice: WifiP2pDevice
+        ) {
+          val address = sourceDevice.deviceAddress ?: return
+          wifiPeers[address] = sourceDevice
+          wifiServiceTxtRecords[address] = HashMap(txtRecord)
+          emitWifiPeerIfVerified(address)
+        }
+      }
+    )
+
+    val existingRequest = synchronized(lock) { wifiServiceRequest }
+    if (existingRequest != null) {
+      discoverWifiServices(manager, channel, promise)
+      return
+    }
+    synchronized(lock) {
+      check(!wifiServiceRequestPending) { "Wi-Fi Direct service discovery is already being configured" }
+      wifiServiceRequestPending = true
+    }
+    val request = WifiP2pDnsSdServiceRequest.newInstance(WIFI_SERVICE_TYPE)
+    manager.addServiceRequest(channel, request, object : WifiP2pManager.ActionListener {
+      override fun onSuccess() {
+        synchronized(lock) {
+          wifiServiceRequest = request
+          wifiServiceRequestPending = false
+        }
+        discoverWifiServices(manager, channel, promise)
+      }
+      override fun onFailure(reason: Int) {
+        synchronized(lock) { wifiServiceRequestPending = false }
+        promise.reject("ERR_WIFI_DIRECT_DISCOVERY", "addServiceRequest failed: $reason", null)
+      }
+    })
+  }
+
+  private fun discoverWifiServices(
+    manager: WifiP2pManager,
+    channel: WifiP2pManager.Channel,
+    promise: Promise
+  ) {
+    manager.discoverServices(channel, object : WifiP2pManager.ActionListener {
       override fun onSuccess() {
         sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "discovering"))
+        promise.resolve(null)
       }
-      override fun onFailure(reason: Int) { emitError("wifi_direct_discovery_failed", "WifiP2pManager reason=$reason") }
+      override fun onFailure(reason: Int) {
+        promise.reject("ERR_WIFI_DIRECT_DISCOVERY", "discoverServices failed: $reason", null)
+      }
     })
+  }
+
+  private fun emitWifiPeerIfVerified(address: String) {
+    val name = wifiServiceNames[address] ?: return
+    val txt = wifiServiceTxtRecords[address] ?: return
+    if (txt["protocol"] != "vanguard" || txt["version"] != "1" || txt["port"] != WIFI_PORT.toString()) return
+    if (wifiPeers[address] == null) return
+    if (wifiAdvertisedPeers.add(address)) emitPeerFound("wifi_direct", address, name)
   }
 
   private fun connectWifiDirect(deviceAddress: String) {
