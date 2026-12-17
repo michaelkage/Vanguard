@@ -43,6 +43,11 @@
 - [ ] Add biometric authorization for key use
 - [ ] Verify Kotlin/TypeScript/native signature bytes against shared protocol test vectors
 - [x] Implement native Android Google Nearby Connections behind the TypeScript transport interface
+- [ ] Compile and validate the native Bluetooth Classic secure RFCOMM module and its TypeScript transport adapter
+- [ ] Compile and validate the native Wi-Fi Direct discovery/group-negotiation/TCP socket module and its TypeScript transport adapter
+- [ ] Integrate Bluetooth/Wi-Fi Direct sockets with the native authenticated peer-session manager; never send private application traffic over raw sockets
+- [ ] Validate Bluetooth discoverability consent, pairing, RFCOMM approval, and reconnect on two physical Android devices
+- [ ] Validate Wi-Fi Direct discovery, both group-owner roles, TCP startup races, approval, and reconnect on two physical Android devices
 - [x] Add Android Nearby permission declarations and runtime permission checks, including the Android 13 permission boundary
 - [x] Add explicit connection acceptance/rejection and authentication-digit callbacks
 - [x] Bound Vanguard byte payloads to 24 KiB and expose transfer callbacks
