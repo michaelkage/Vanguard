@@ -283,7 +283,7 @@ class VanguardRadioModule : Module() {
 
   @SuppressLint("MissingPermission")
   private fun connectBluetooth(address: String) {
-    requireBluetoothPermissions(scan = true)
+    requireBluetoothPermissions()
     require(address.matches(Regex("(?i)^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) { "Invalid Bluetooth device address" }
     val value = adapter()
     if (value.isDiscovering) value.cancelDiscovery()
@@ -642,16 +642,17 @@ class VanguardRadioModule : Module() {
   }
 
   private fun missingPermissions(context: Context, transport: String): List<String> {
-    require(transport in setOf("all", "bluetooth", "wifi_direct")) { "Unknown radio permission scope" }
+    require(transport in setOf("all", "bluetooth", "bluetooth_advertise", "bluetooth_connect", "wifi_direct")) { "Unknown radio permission scope" }
     val required = buildList {
-      if (transport == "all" || transport == "bluetooth") {
-        if (Build.VERSION.SDK_INT >= 31) {
-          add(Manifest.permission.BLUETOOTH_SCAN)
-          add(Manifest.permission.BLUETOOTH_CONNECT)
-          add(Manifest.permission.BLUETOOTH_ADVERTISE)
-        } else if (Build.VERSION.SDK_INT >= 23) {
-          add(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
+      val needsBluetoothScan = transport == "all" || transport == "bluetooth"
+      val needsBluetoothConnect = transport in setOf("all", "bluetooth", "bluetooth_advertise", "bluetooth_connect")
+      val needsBluetoothAdvertise = transport == "all" || transport == "bluetooth_advertise"
+      if (Build.VERSION.SDK_INT >= 31) {
+        if (needsBluetoothScan) add(Manifest.permission.BLUETOOTH_SCAN)
+        if (needsBluetoothConnect) add(Manifest.permission.BLUETOOTH_CONNECT)
+        if (needsBluetoothAdvertise) add(Manifest.permission.BLUETOOTH_ADVERTISE)
+      } else if (needsBluetoothScan && Build.VERSION.SDK_INT >= 23) {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
       }
       if (transport == "all" || transport == "wifi_direct") {
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
