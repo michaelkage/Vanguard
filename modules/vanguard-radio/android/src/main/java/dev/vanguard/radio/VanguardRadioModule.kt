@@ -377,48 +377,52 @@ class VanguardRadioModule : Module() {
   private fun ensureWifiReceiver(manager: WifiP2pManager, channel: WifiP2pManager.Channel) {
     synchronized(lock) {
       if (wifiReceiverRegistered) return
-    val receiver = object : BroadcastReceiver() {
-      override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
-          WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
-            val state = intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
-            sendEvent("onTransportStateChanged", mapOf(
-              "transport" to "wifi_direct",
-              "state" to if (state == WifiP2pManager.WIFI_P2P_STATE_ENABLED) "enabled" else "disabled"
-            ))
-          }
-          WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> {
-            manager.requestPeers(channel) { list ->
-              val present = HashSet<String>()
-              list.deviceList.forEach { device ->
-                val address = device.deviceAddress ?: return@forEach
-                present.add(address)
-                wifiPeers[address] = device
-              }
-              wifiAdvertisedPeers.toList().filter { it !in present }.forEach { address ->
-                if (wifiAdvertisedPeers.remove(address)) {
-                  sendEvent("onPeerLost", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$address"))
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          when (intent.action) {
+            WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
+              val state = intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
+              sendEvent("onTransportStateChanged", mapOf(
+                "transport" to "wifi_direct",
+                "state" to if (state == WifiP2pManager.WIFI_P2P_STATE_ENABLED) "enabled" else "disabled"
+              ))
+            }
+            WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> {
+              manager.requestPeers(channel) { list ->
+                val present = HashSet<String>()
+                list.deviceList.forEach { device ->
+                  val address = device.deviceAddress ?: return@forEach
+                  present.add(address)
+                  wifiPeers[address] = device
                 }
-                wifiPeers.remove(address)
-                wifiServiceNames.remove(address)
-                wifiServiceTxtRecords.remove(address)
+                wifiAdvertisedPeers.toList().filter { it !in present }.forEach { address ->
+                  if (wifiAdvertisedPeers.remove(address)) {
+                    sendEvent("onPeerLost", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$address"))
+                  }
+                  wifiPeers.remove(address)
+                  wifiServiceNames.remove(address)
+                  wifiServiceTxtRecords.remove(address)
+                }
               }
             }
-          }
-          WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
-            manager.requestConnectionInfo(channel) { info -> handleWifiConnectionInfo(info) }
+            WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
+              manager.requestConnectionInfo(channel) { info -> handleWifiConnectionInfo(info) }
+            }
           }
         }
       }
-    }
-    val filter = IntentFilter().apply {
-      addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
-      addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
-      addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
-    }
-    if (Build.VERSION.SDK_INT >= 33) requireContext().registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-    else @Suppress("DEPRECATION") requireContext().registerReceiver(receiver, filter)
-    wifiReceiver = receiver
+      val filter = IntentFilter().apply {
+        addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
+        addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
+        addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+      }
+      if (Build.VERSION.SDK_INT >= 33) {
+        requireContext().registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+      } else {
+        @Suppress("DEPRECATION")
+        requireContext().registerReceiver(receiver, filter)
+      }
+      wifiReceiver = receiver
       wifiReceiverRegistered = true
     }
   }
@@ -496,19 +500,24 @@ class VanguardRadioModule : Module() {
       wifiServiceRequestPending = true
     }
     val request = WifiP2pDnsSdServiceRequest.newInstance(WIFI_SERVICE_TYPE)
-    manager.addServiceRequest(channel, request, object : WifiP2pManager.ActionListener {
-      override fun onSuccess() {
-        synchronized(lock) {
-          wifiServiceRequest = request
-          wifiServiceRequestPending = false
+    try {
+      manager.addServiceRequest(channel, request, object : WifiP2pManager.ActionListener {
+        override fun onSuccess() {
+          synchronized(lock) {
+            wifiServiceRequest = request
+            wifiServiceRequestPending = false
+          }
+          discoverWifiServices(manager, channel, promise)
         }
-        discoverWifiServices(manager, channel, promise)
-      }
-      override fun onFailure(reason: Int) {
-        synchronized(lock) { wifiServiceRequestPending = false }
-        promise.reject("ERR_WIFI_DIRECT_DISCOVERY", "addServiceRequest failed: $reason", null)
-      }
-    })
+        override fun onFailure(reason: Int) {
+          synchronized(lock) { wifiServiceRequestPending = false }
+          promise.reject("ERR_WIFI_DIRECT_DISCOVERY", "addServiceRequest failed: $reason", null)
+        }
+      })
+    } catch (error: Exception) {
+      synchronized(lock) { wifiServiceRequestPending = false }
+      throw error
+    }
   }
 
   private fun discoverWifiServices(
@@ -516,15 +525,19 @@ class VanguardRadioModule : Module() {
     channel: WifiP2pManager.Channel,
     promise: Promise
   ) {
-    manager.discoverServices(channel, object : WifiP2pManager.ActionListener {
-      override fun onSuccess() {
-        sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "discovering"))
-        promise.resolve(null)
-      }
-      override fun onFailure(reason: Int) {
-        promise.reject("ERR_WIFI_DIRECT_DISCOVERY", "discoverServices failed: $reason", null)
-      }
-    })
+    try {
+      manager.discoverServices(channel, object : WifiP2pManager.ActionListener {
+        override fun onSuccess() {
+          sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "discovering"))
+          promise.resolve(null)
+        }
+        override fun onFailure(reason: Int) {
+          promise.reject("ERR_WIFI_DIRECT_DISCOVERY", "discoverServices failed: $reason", null)
+        }
+      })
+    } catch (error: Exception) {
+      promise.reject("ERR_WIFI_DIRECT_DISCOVERY", error.message, error)
+    }
   }
 
   private fun emitWifiPeerIfVerified(address: String) {
