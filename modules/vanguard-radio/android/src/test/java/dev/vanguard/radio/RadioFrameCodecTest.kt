@@ -62,6 +62,25 @@ class RadioFrameCodecTest {
   }
 
   @Test
+  fun rejectsTruncatedPayloadAndReadsConsecutiveFrames() {
+    val truncated = byteArrayOf(0, 0, 0, 3, 9, 8)
+    assertThrows(EOFException::class.java) {
+      RadioFrameCodec.readFrame(DataInputStream(ByteArrayInputStream(truncated)))
+    }
+
+    val output = ByteArrayOutputStream()
+    val stream = DataOutputStream(output)
+    val first = byteArrayOf(1, 2)
+    val second = byteArrayOf(3, 4, 5)
+    RadioFrameCodec.writeFrame(stream, first)
+    RadioFrameCodec.writeFrame(stream, second)
+    val input = DataInputStream(ByteArrayInputStream(output.toByteArray()))
+    assertArrayEquals(first, RadioFrameCodec.readFrame(input))
+    assertArrayEquals(second, RadioFrameCodec.readFrame(input))
+    assertNull(RadioFrameCodec.readFrame(input))
+  }
+
+  @Test
   fun writerRejectsEmptyAndOversizedFrames() {
     assertThrows(IllegalArgumentException::class.java) {
       RadioFrameCodec.writeFrame(DataOutputStream(ByteArrayOutputStream()), byteArrayOf())
