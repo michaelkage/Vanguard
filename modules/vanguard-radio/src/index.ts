@@ -38,6 +38,7 @@ interface NativeRadioModule {
   requestBluetoothDiscoverable(durationSeconds: number): Promise<boolean>;
   connectBluetooth(address: string): Promise<void>;
   stopBluetooth(): Promise<void>;
+  startWifiDirectAdvertising(endpointName: string): Promise<void>;
   startWifiDirectDiscovery(): Promise<void>;
   connectWifiDirect(deviceAddress: string): Promise<void>;
   stopWifiDirect(): Promise<void>;
@@ -59,6 +60,7 @@ export const VanguardRadio = {
   requestBluetoothDiscoverable: (durationSeconds = 300) => native.requestBluetoothDiscoverable(durationSeconds),
   connectBluetooth: (address: string) => native.connectBluetooth(address),
   stopBluetooth: () => native.stopBluetooth(),
+  startWifiDirectAdvertising: (endpointName: string) => native.startWifiDirectAdvertising(endpointName),
   startWifiDirectDiscovery: () => native.startWifiDirectDiscovery(),
   connectWifiDirect: (deviceAddress: string) => native.connectWifiDirect(deviceAddress),
   stopWifiDirect: () => native.stopWifiDirect(),
