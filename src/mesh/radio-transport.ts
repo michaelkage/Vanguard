@@ -16,6 +16,7 @@ type NativeRadio = {
   requestBluetoothDiscoverable(durationSeconds: number): Promise<boolean>;
   connectBluetooth(address: string): Promise<void>;
   stopBluetooth(): Promise<void>;
+  startWifiDirectAdvertising(endpointName: string): Promise<void>;
   startWifiDirectDiscovery(): Promise<void>;
   connectWifiDirect(address: string): Promise<void>;
   stopWifiDirect(): Promise<void>;
@@ -102,18 +103,35 @@ export class AndroidRadioTransport implements NearbyTransport {
       this.emitter.addListener("onTransportStateChanged", (event: { state: string }) => {
         if (event.state === "stopped") this.currentState = this.connectedPeers.size > 0 ? "connected" : "idle";
         else if (event.state === "discovering") this.currentState = "discovering";
-        else if (event.state === "listening" || event.state === "group_owner_listening") this.currentState = "advertising";
+        else if (event.state === "advertising" || event.state === "listening" || event.state === "group_owner_listening") this.currentState = "advertising";
       })
     ];
   }
 
   get state(): TransportState { return this.currentState; }
 
-  async startAdvertising(_serviceId: string, _endpointName: string): Promise<void> {
-    await this.ensurePermissions("bluetooth_advertise");
-    const discoverable = await this.native.requestBluetoothDiscoverable(300);
-    if (!discoverable) throw new Error("Bluetooth discoverability was not approved");
-    await this.native.startBluetoothServer();
+  async startAdvertising(_serviceId: string, endpointName: string): Promise<void> {
+    const failures: unknown[] = [];
+    let started = 0;
+    try {
+      await this.ensurePermissions("bluetooth_advertise");
+      const discoverable = await this.native.requestBluetoothDiscoverable(300);
+      if (!discoverable) throw new Error("Bluetooth discoverability was not approved");
+      await this.native.startBluetoothServer();
+      started += 1;
+    } catch (error) {
+      failures.push(error);
+      this.errors.forEach(listener => listener({ code: "bluetooth_advertising_failed" }));
+    }
+    try {
+      await this.ensurePermissions("wifi_direct");
+      await this.native.startWifiDirectAdvertising(endpointName);
+      started += 1;
+    } catch (error) {
+      failures.push(error);
+      this.errors.forEach(listener => listener({ code: "wifi_direct_advertising_failed" }));
+    }
+    if (started === 0) throw new AggregateError(failures, "Neither Bluetooth nor Wi-Fi Direct advertising could be started");
     this.currentState = "advertising";
   }
 
