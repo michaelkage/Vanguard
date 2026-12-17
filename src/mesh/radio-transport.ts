@@ -10,7 +10,7 @@ import type {
 import type { RadioConnectionRequest, RadioPeer, RadioBytes } from "../../modules/vanguard-radio/src";
 
 type NativeRadio = {
-  getMissingPermissions(transport?: "bluetooth" | "wifi_direct" | "all"): Promise<string[]>;
+  getMissingPermissions(transport?: "bluetooth" | "wifi_direct" | "all" | "bluetooth_advertise" | "bluetooth_connect"): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
   startBluetoothServer(): Promise<void>;
   requestBluetoothDiscoverable(durationSeconds: number): Promise<boolean>;
@@ -43,6 +43,8 @@ export class AndroidRadioTransport implements NearbyTransport {
   private readonly transfers = new Set<Listener<NearbyTransferUpdate>>();
   private readonly errors = new Set<Listener<{ code: string; deviceId?: string }>>();
   private readonly pendingRequests = new Map<string, string>();
+  private readonly connectedPeers = new Set<string>();
+  private permissionQueue: Promise<void> = Promise.resolve();
   private readonly subscriptions: Array<{ remove(): void }>;
   private readonly native: NativeRadio;
   private readonly emitter: NativeEventEmitter;
@@ -68,18 +70,37 @@ export class AndroidRadioTransport implements NearbyTransport {
         }));
       }),
       this.emitter.addListener("onConnectionStateChanged", (event: { peerId: string; state: string }) => {
-        if (event.state === "connected") this.currentState = "connected";
-        else if (event.state === "disconnected" && this.currentState === "connected") this.currentState = "idle";
+        if (event.state === "connected") {
+          this.connectedPeers.add(event.peerId);
+          this.currentState = "connected";
+        } else {
+          if (["disconnected", "approval_timeout", "rejected", "failed"].includes(event.state)) {
+            this.pendingRequests.delete(event.peerId);
+          }
+          this.connectedPeers.delete(event.peerId);
+          if (this.connectedPeers.size === 0 && this.currentState === "connected") {
+            this.currentState = "idle";
+          }
+        }
       }),
       this.emitter.addListener("onBytesReceived", (event: RadioBytes) => {
         const bytes = decodeBase64Url(event.payloadBase64Url);
-        this.payloads.forEach(listener => listener(event.peerId, bytes));
+        if (bytes.byteLength !== event.byteLength) {
+          bytes.fill(0);
+          this.errors.forEach(listener => listener({ code: "radio_payload_length_mismatch", deviceId: event.peerId }));
+          return;
+        }
+        try {
+          this.payloads.forEach(listener => listener(event.peerId, bytes.slice()));
+        } finally {
+          bytes.fill(0);
+        }
       }),
       this.emitter.addListener("onTransportError", (event: { code: string; message?: string }) => {
         this.errors.forEach(listener => listener({ code: event.code }));
       }),
       this.emitter.addListener("onTransportStateChanged", (event: { state: string }) => {
-        if (event.state === "stopped") this.currentState = "idle";
+        if (event.state === "stopped") this.currentState = this.connectedPeers.size > 0 ? "connected" : "idle";
         else if (event.state === "discovering") this.currentState = "discovering";
         else if (event.state === "listening" || event.state === "group_owner_listening") this.currentState = "advertising";
       })
@@ -89,7 +110,7 @@ export class AndroidRadioTransport implements NearbyTransport {
   get state(): TransportState { return this.currentState; }
 
   async startAdvertising(_serviceId: string, _endpointName: string): Promise<void> {
-    await this.ensurePermissions("bluetooth");
+    await this.ensurePermissions("bluetooth_advertise");
     const discoverable = await this.native.requestBluetoothDiscoverable(300);
     if (!discoverable) throw new Error("Bluetooth discoverability was not approved");
     await this.native.startBluetoothServer();
@@ -125,7 +146,7 @@ export class AndroidRadioTransport implements NearbyTransport {
     const transport = deviceId.slice(0, separator);
     const address = deviceId.slice(separator + 1);
     if (transport === "bt") {
-      await this.ensurePermissions("bluetooth");
+      await this.ensurePermissions("bluetooth_connect");
       return this.native.connectBluetooth(address);
     }
     if (transport === "p2p") {
@@ -159,6 +180,7 @@ export class AndroidRadioTransport implements NearbyTransport {
   async stop(): Promise<void> {
     await this.native.stopAll();
     this.pendingRequests.clear();
+    this.connectedPeers.clear();
     this.currentState = "idle";
   }
 
@@ -176,14 +198,18 @@ export class AndroidRadioTransport implements NearbyTransport {
     this.pendingRequests.clear();
   }
 
-  private async ensurePermissions(scope: "bluetooth" | "wifi_direct"): Promise<void> {
-    const missing = await this.native.getMissingPermissions(scope);
-    if (missing.length === 0) return;
-    const required = missing as Parameters<typeof PermissionsAndroid.requestMultiple>[0];
-    const results = await PermissionsAndroid.requestMultiple(required);
-    if (!required.every(permission => results[permission] === PermissionsAndroid.RESULTS.GRANTED)) {
-      throw new Error("Bluetooth and Wi-Fi Direct permissions were denied");
-    }
+  private ensurePermissions(scope: "bluetooth" | "wifi_direct" | "bluetooth_advertise" | "bluetooth_connect"): Promise<void> {
+    const task = this.permissionQueue.then(async () => {
+      const missing = await this.native.getMissingPermissions(scope);
+      if (missing.length === 0) return;
+      const required = missing as Parameters<typeof PermissionsAndroid.requestMultiple>[0];
+      const results = await PermissionsAndroid.requestMultiple(required);
+      if (!required.every(permission => results[permission] === PermissionsAndroid.RESULTS.GRANTED)) {
+        throw new Error("Android permissions denied for " + scope);
+      }
+    });
+    this.permissionQueue = task.catch(() => undefined);
+    return task;
   }
 }
 
@@ -193,7 +219,7 @@ function encodeBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 function decodeBase64Url(value: string): Uint8Array {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new TypeError("Invalid base64url frame");
+  if (value.length < 1 || value.length > 32768 || !/^[A-Za-z0-9_-]+$/.test(value)) throw new TypeError("Invalid or oversized base64url frame");
   const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4));
   const result = Uint8Array.from(binary, char => char.charCodeAt(0));
   if (encodeBase64Url(result) !== value) throw new TypeError("Non-canonical base64url frame");
