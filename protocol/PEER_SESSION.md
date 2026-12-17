@@ -95,7 +95,7 @@ The manager enforces state-specific calls, 30-second pending deadlines, bounded 
 - Encrypted durable replay claims and persisted rollback-detecting epoch clock.
 - Native Android handshake manager, timeout/cancel cleanup, and typed Expo API.
 - JVM tests for freshness boundaries, clock rollback, timestamp tampering, framing, trust rejection, replay, tampering, and payload limits.
-- Android instrumentation tests for encrypted clock persistence across reconstruction, clock rollback rejection, replay-claim persistence, replay expiry, and fail-closed replay capacity; executed on an API 35 emulator in CI.
+- Android instrumentation tests cover encrypted clock persistence across reconstruction, clock rollback rejection, replay-claim persistence, replay expiry, and fail-closed replay capacity; the CI workflow runs them on an API 35 emulator.
 
 ## Not implemented or not yet validated
 
