@@ -1,6 +1,7 @@
 package dev.vanguard.radio
 
 import android.Manifest
+import android.app.Activity
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -18,6 +19,7 @@ import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.util.Base64
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -64,6 +66,7 @@ class VanguardRadioModule : Module() {
   @Volatile private var requestedWifiPeerId: String? = null
   @Volatile private var wifiGroupFormed = false
   @Volatile private var closed = false
+  private var discoverabilityPromise: Promise? = null
 
   override fun definition() = ModuleDefinition {
     Name("VanguardRadio")
@@ -89,14 +92,37 @@ class VanguardRadioModule : Module() {
       withContext(Dispatchers.IO) { startBluetoothServer() }
     }
 
-    AsyncFunction("requestBluetoothDiscoverable") { durationSeconds: Int ->
+    AsyncFunction("requestBluetoothDiscoverable") { durationSeconds: Int, promise: Promise ->
       require(durationSeconds in 60..3600) { "Discoverability duration must be 60-3600 seconds" }
       if (Build.VERSION.SDK_INT >= 31) requirePermission(Manifest.permission.BLUETOOTH_ADVERTISE)
       val activity = appContext.currentActivity ?: error("An active Activity is required to request Bluetooth discoverability")
+      synchronized(lock) {
+        check(discoverabilityPromise == null) { "A Bluetooth discoverability request is already pending" }
+        discoverabilityPromise = promise
+      }
       val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
         .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, durationSeconds)
-      activity.runOnUiThread { activity.startActivity(intent) }
-      null
+      activity.runOnUiThread {
+        try {
+          activity.startActivityForResult(intent, DISCOVERABILITY_REQUEST_CODE)
+        } catch (error: Exception) {
+          synchronized(lock) { discoverabilityPromise = null }
+          promise.reject("ERR_BLUETOOTH_DISCOVERABILITY", error.message, error)
+        }
+      }
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode == DISCOVERABILITY_REQUEST_CODE) {
+        val promise = synchronized(lock) {
+          discoverabilityPromise.also { discoverabilityPromise = null }
+        }
+        if (payload.resultCode == Activity.RESULT_OK) {
+          promise?.resolve(true)
+        } else {
+          promise?.reject("ERR_BLUETOOTH_DISCOVERABILITY_DENIED", "Bluetooth discoverability was not approved", null)
+        }
+      }
     }
 
     AsyncFunction("connectBluetooth") Coroutine { address: String ->
@@ -146,6 +172,7 @@ class VanguardRadioModule : Module() {
 
     OnDestroy {
       closed = true
+      synchronized(lock) { discoverabilityPromise?.reject("ERR_MODULE_DESTROYED", "Radio module was destroyed", null); discoverabilityPromise = null }
       stopBluetooth()
       stopWifiDirect()
       pending.keys.toList().forEach { rejectConnection(it) }
@@ -683,5 +710,6 @@ class VanguardRadioModule : Module() {
     private const val APPROVAL_TIMEOUT_MS = 30_000L
     private const val MAX_PENDING_CONNECTIONS = 16
     private const val MAX_ACTIVE_CONNECTIONS = 32
+    private const val DISCOVERABILITY_REQUEST_CODE = 0x5647
   }
 }
