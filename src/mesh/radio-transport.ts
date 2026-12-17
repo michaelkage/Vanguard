@@ -25,7 +25,8 @@ type NativeRadio = {
   disconnect(peerId: string): Promise<void>;
   stopAll(): Promise<void>;
 };
-const emitter = new EventEmitter(radio as never);
+interface NativeEventEmitter { addListener<T>(eventName: string, listener: (event: T) => void): { remove(): void } }
+const emitter = new EventEmitter(radio as never) as unknown as NativeEventEmitter;
 
 type Listener<T> = (value: T) => void;
 
