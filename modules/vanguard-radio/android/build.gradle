@@ -1,1 +1,12 @@
-plugins {\n  id 'com.android.library'\n  id 'expo-module-gradle-plugin'\n}\n\ngroup = 'dev.vanguard.radio'\nversion = '1.0.0'\n\nandroid {\n  namespace 'dev.vanguard.radio'\n  defaultConfig { minSdkVersion 23 }\n}\n
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.vanguard.radio'
+version = '1.0.0'
+
+android {
+  namespace 'dev.vanguard.radio'
+  defaultConfig { minSdkVersion 23 }
+}
