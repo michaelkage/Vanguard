@@ -34,6 +34,7 @@ interface NativeRadioModule {
   getMissingPermissions(): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
   startBluetoothServer(): Promise<void>;
+  requestBluetoothDiscoverable(durationSeconds: number): Promise<void>;
   connectBluetooth(address: string): Promise<void>;
   stopBluetooth(): Promise<void>;
   startWifiDirectDiscovery(): Promise<void>;
@@ -53,6 +54,7 @@ export const VanguardRadio = {
   getMissingPermissions: () => native.getMissingPermissions(),
   startBluetoothDiscovery: () => native.startBluetoothDiscovery(),
   startBluetoothServer: () => native.startBluetoothServer(),
+  requestBluetoothDiscoverable: (durationSeconds = 300) => native.requestBluetoothDiscoverable(durationSeconds),
   connectBluetooth: (address: string) => native.connectBluetooth(address),
   stopBluetooth: () => native.stopBluetooth(),
   startWifiDirectDiscovery: () => native.startWifiDirectDiscovery(),
