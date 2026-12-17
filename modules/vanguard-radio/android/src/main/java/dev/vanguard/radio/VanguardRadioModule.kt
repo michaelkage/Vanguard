@@ -245,7 +245,7 @@ class VanguardRadioModule : Module() {
 
   @SuppressLint("MissingPermission")
   private fun connectBluetooth(address: String) {
-    requireBluetoothPermissions()
+    requireBluetoothPermissions(scan = true)
     require(address.matches(Regex("(?i)^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) { "Invalid Bluetooth device address" }
     val value = adapter()
     if (value.isDiscovering) value.cancelDiscovery()
@@ -266,6 +266,7 @@ class VanguardRadioModule : Module() {
   }
 
   private fun stopBluetooth() {
+    pending.entries.filter { it.value.transport == "bluetooth" }.forEach { rejectConnection(it.key) }
     try { bluetoothAdapter?.cancelDiscovery() } catch (_: Exception) {}
     try { bluetoothServer?.close() } catch (_: Exception) {}
     bluetoothServer = null
@@ -363,6 +364,7 @@ class VanguardRadioModule : Module() {
     if (!info.groupFormed) {
       closeWifiServer()
       connections.keys.filter { it.startsWith("p2p:") }.forEach { disconnect(it) }
+      pending.entries.filter { it.value.transport == "wifi_direct" }.forEach { rejectConnection(it.key) }
       sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "disconnected"))
       return
     }
@@ -374,15 +376,22 @@ class VanguardRadioModule : Module() {
         return
       }
       io.execute {
-        var socket: Socket? = null
-        try {
-          socket = Socket()
-          socket.connect(InetSocketAddress(owner, WIFI_PORT), 15_000)
-          attachConnection("wifi_direct", "p2p:${owner.hostAddress}", "Wi-Fi Direct group owner", socket)
-        } catch (error: Exception) {
-          try { socket?.close() } catch (_: Exception) {}
-          emitError("wifi_direct_socket_connect_failed", error.message)
+        var lastError: Exception? = null
+        repeat(20) { attempt ->
+          var socket: Socket? = null
+          try {
+            if (closed) return@execute
+            socket = Socket()
+            socket.connect(InetSocketAddress(owner, WIFI_PORT), 2_000)
+            attachConnection("wifi_direct", "p2p:${owner.hostAddress}", "Wi-Fi Direct group owner", socket)
+            return@execute
+          } catch (error: Exception) {
+            lastError = error
+            try { socket?.close() } catch (_: Exception) {}
+            if (attempt < 19) Thread.sleep(500)
+          }
         }
+        emitError("wifi_direct_socket_connect_failed", lastError?.message)
       }
     }
   }
