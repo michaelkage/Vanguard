@@ -31,7 +31,7 @@ export interface RadioError {
 }
 
 interface NativeRadioModule {
-  getMissingPermissions(): Promise<string[]>;
+  getMissingPermissions(transport?: RadioTransport | "all"): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
   startBluetoothServer(): Promise<void>;
   requestBluetoothDiscoverable(durationSeconds: number): Promise<void>;
@@ -52,7 +52,7 @@ interface NativeEventEmitter { addListener<T>(eventName: string, listener: (even
 const emitter = new EventEmitter(native as never) as unknown as NativeEventEmitter;
 
 export const VanguardRadio = {
-  getMissingPermissions: () => native.getMissingPermissions(),
+  getMissingPermissions: (transport: RadioTransport | "all" = "all") => native.getMissingPermissions(transport),
   startBluetoothDiscovery: () => native.startBluetoothDiscovery(),
   startBluetoothServer: () => native.startBluetoothServer(),
   requestBluetoothDiscoverable: (durationSeconds = 300) => native.requestBluetoothDiscoverable(durationSeconds),
