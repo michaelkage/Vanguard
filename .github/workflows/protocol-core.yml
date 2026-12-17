@@ -117,8 +117,6 @@ jobs:
           profile: pixel_2
           disable-animations: true
           emulator-boot-timeout: 1200
-          script: |
-            cd android
-            ./gradlew :app:compileDebugKotlin :vanguard-identity:connectedDebugAndroidTest
+          script: cd android && ./gradlew :app:compileDebugKotlin :vanguard-identity:connectedDebugAndroidTest
         env:
           ANDROID_I_WANT_MY_TCG: "yes"
