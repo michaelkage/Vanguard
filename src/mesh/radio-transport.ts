@@ -1,0 +1,176 @@
+import { EventEmitter, requireNativeModule } from "expo-modules-core";
+import { PermissionsAndroid, Platform } from "react-native";
+import type {
+  NearbyConnectionRequest,
+  NearbyPeer,
+  NearbyTransferUpdate,
+  NearbyTransport,
+  TransportState
+} from "./transport";
+import type { RadioConnectionRequest, RadioPeer, RadioBytes } from "../../modules/vanguard-radio/src";
+
+const radio = requireNativeModule<typeof import("../../modules/vanguard-radio/src").VanguardRadio extends never ? never : NativeRadio>("VanguardRadio");
+type NativeRadio = {
+  getMissingPermissions(): Promise<string[]>;
+  startBluetoothDiscovery(): Promise<void>;
+  startBluetoothServer(): Promise<void>;
+  connectBluetooth(address: string): Promise<void>;
+  stopBluetooth(): Promise<void>;
+  startWifiDirectDiscovery(): Promise<void>;
+  connectWifiDirect(address: string): Promise<void>;
+  stopWifiDirect(): Promise<void>;
+  acceptConnection(requestId: string): Promise<void>;
+  rejectConnection(requestId: string): Promise<void>;
+  sendBytes(peerId: string, payloadBase64Url: string): Promise<{ queued: boolean; byteLength: number }>;
+  disconnect(peerId: string): Promise<void>;
+  stopAll(): Promise<void>;
+};
+const emitter = new EventEmitter(radio as never);
+
+type Listener<T> = (value: T) => void;
+
+/**
+ * Multi-radio Android adapter. Peer IDs are transport-scoped (bt: or p2p:).
+ * Bluetooth RFCOMM and Wi-Fi Direct sockets both carry the exact same
+ * authenticated Vanguard wire frames; neither transport is itself trusted.
+ */
+export class AndroidRadioTransport implements NearbyTransport {
+  private currentState: TransportState = "idle";
+  private readonly peers = new Set<Listener<NearbyPeer>>();
+  private readonly peerLost = new Set<Listener<string>>();
+  private readonly requests = new Set<Listener<NearbyConnectionRequest>>();
+  private readonly payloads = new Set<(deviceId: string, payload: Uint8Array) => void>();
+  private readonly transfers = new Set<Listener<NearbyTransferUpdate>>();
+  private readonly errors = new Set<Listener<{ code: string; deviceId?: string }>>();
+  private readonly pendingRequests = new Map<string, string>();
+  private readonly subscriptions: Array<{ remove(): void }>;
+
+  constructor() {
+    if (Platform.OS !== "android") throw new Error("AndroidRadioTransport is Android-only");
+    this.subscriptions = [
+      emitter.addListener("onPeerFound", (peer: RadioPeer) => {
+        this.peers.forEach(listener => listener({ deviceId: peer.peerId, displayName: peer.name }));
+      }),
+      emitter.addListener("onPeerLost", (event: { peerId: string }) => {
+        this.peerLost.forEach(listener => listener(event.peerId));
+      }),
+      emitter.addListener("onConnectionRequest", (request: RadioConnectionRequest) => {
+        this.pendingRequests.set(request.peerId, request.requestId);
+        this.requests.forEach(listener => listener({
+          deviceId: request.peerId,
+          displayName: request.peerName,
+          authenticationDigits: "",
+          isIncomingConnection: true
+        }));
+      }),
+      emitter.addListener("onConnectionStateChanged", (event: { peerId: string; state: string }) => {
+        if (event.state === "connected") this.currentState = "connected";
+        else if (event.state === "disconnected" && this.currentState === "connected") this.currentState = "idle";
+      }),
+      emitter.addListener("onBytesReceived", (event: RadioBytes) => {
+        const bytes = decodeBase64Url(event.payloadBase64Url);
+        this.payloads.forEach(listener => listener(event.peerId, bytes));
+      }),
+      emitter.addListener("onTransportError", (event: { code: string; message?: string }) => {
+        this.errors.forEach(listener => listener({ code: event.code }));
+      }),
+      emitter.addListener("onTransportStateChanged", (event: { state: string }) => {
+        if (event.state === "stopped") this.currentState = "idle";
+        else if (event.state === "discovering" || event.state === "listening") this.currentState = event.state === "discovering" ? "discovering" : "advertising";
+      })
+    ];
+  }
+
+  get state(): TransportState { return this.currentState; }
+
+  async startAdvertising(_serviceId: string, _endpointName: string): Promise<void> {
+    await this.ensurePermissions();
+    await radio.startBluetoothServer();
+    this.currentState = "advertising";
+  }
+
+  async startDiscovery(_serviceId: string): Promise<void> {
+    await this.ensurePermissions();
+    const results = await Promise.allSettled([
+      radio.startBluetoothDiscovery(),
+      radio.startWifiDirectDiscovery()
+    ]);
+    if (results.every(result => result.status === "rejected")) {
+      throw new AggregateError(results.filter((result): result is PromiseRejectedResult => result.status === "rejected").map(result => result.reason), "Both Bluetooth and Wi-Fi Direct discovery failed");
+    }
+    this.currentState = "discovering";
+  }
+
+  async connect(deviceId: string): Promise<void> {
+    const separator = deviceId.indexOf(":");
+    if (separator < 0) throw new TypeError("Unknown radio peer ID");
+    const transport = deviceId.slice(0, separator);
+    const address = deviceId.slice(separator + 1);
+    if (transport === "bt") return radio.connectBluetooth(address);
+    if (transport === "p2p") return radio.connectWifiDirect(address);
+    throw new TypeError("Unsupported radio transport");
+  }
+
+  async acceptConnection(deviceId: string): Promise<void> {
+    const requestId = this.pendingRequests.get(deviceId);
+    if (!requestId) throw new Error("No pending radio request for this peer");
+    await radio.acceptConnection(requestId);
+    this.pendingRequests.delete(deviceId);
+  }
+
+  async rejectConnection(deviceId: string): Promise<void> {
+    const requestId = this.pendingRequests.get(deviceId);
+    if (!requestId) throw new Error("No pending radio request for this peer");
+    await radio.rejectConnection(requestId);
+    this.pendingRequests.delete(deviceId);
+  }
+
+  async send(deviceId: string, payload: Uint8Array): Promise<void> {
+    if (payload.byteLength < 1 || payload.byteLength > 24 * 1024) throw new RangeError("Radio frame must contain 1-24576 bytes");
+    await radio.sendBytes(deviceId, encodeBase64Url(payload));
+  }
+
+  disconnect(deviceId: string): Promise<void> { return radio.disconnect(deviceId); }
+
+  async stop(): Promise<void> {
+    await radio.stopAll();
+    this.pendingRequests.clear();
+    this.currentState = "idle";
+  }
+
+  addPeerListener(listener: Listener<NearbyPeer>): () => void { this.peers.add(listener); return () => this.peers.delete(listener); }
+  addPeerLostListener(listener: Listener<string>): () => void { this.peerLost.add(listener); return () => this.peerLost.delete(listener); }
+  addConnectionRequestListener(listener: Listener<NearbyConnectionRequest>): () => void { this.requests.add(listener); return () => this.requests.delete(listener); }
+  addPayloadListener(listener: (deviceId: string, payload: Uint8Array) => void): () => void { this.payloads.add(listener); return () => this.payloads.delete(listener); }
+  addTransferListener(listener: Listener<NearbyTransferUpdate>): () => void { this.transfers.add(listener); return () => this.transfers.delete(listener); }
+  addErrorListener(listener: Listener<{ code: string; deviceId?: string }>): () => void { this.errors.add(listener); return () => this.errors.delete(listener); }
+
+  dispose(): void {
+    this.subscriptions.forEach(subscription => subscription.remove());
+    this.peers.clear(); this.peerLost.clear(); this.requests.clear();
+    this.payloads.clear(); this.transfers.clear(); this.errors.clear();
+    this.pendingRequests.clear();
+  }
+
+  private async ensurePermissions(): Promise<void> {
+    const missing = await radio.getMissingPermissions();
+    if (missing.length === 0) return;
+    const results = await PermissionsAndroid.requestMultiple(missing as Parameters<typeof PermissionsAndroid.requestMultiple>[0]);
+    if (!missing.every(permission => results[permission] === PermissionsAndroid.RESULTS.GRANTED)) {
+      throw new Error("Bluetooth and Wi-Fi Direct permissions were denied");
+    }
+  }
+}
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+function decodeBase64Url(value: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new TypeError("Invalid base64url frame");
+  const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4));
+  const result = Uint8Array.from(binary, char => char.charCodeAt(0));
+  if (encodeBase64Url(result) !== value) throw new TypeError("Non-canonical base64url frame");
+  return result;
+}
