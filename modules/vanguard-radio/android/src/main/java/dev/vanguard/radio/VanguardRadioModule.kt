@@ -18,6 +18,7 @@ import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.util.Base64
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.Dispatchers
@@ -79,23 +80,23 @@ class VanguardRadioModule : Module() {
       missingPermissions(requireContext())
     }
 
-    AsyncFunction("startBluetoothDiscovery") {
+    AsyncFunction("startBluetoothDiscovery") Coroutine {
       withContext(Dispatchers.IO) { startBluetoothDiscovery() }
     }
 
-    AsyncFunction("startBluetoothServer") {
+    AsyncFunction("startBluetoothServer") Coroutine {
       withContext(Dispatchers.IO) { startBluetoothServer() }
     }
 
-    AsyncFunction("connectBluetooth") { address: String ->
+    AsyncFunction("connectBluetooth") Coroutine { address: String ->
       withContext(Dispatchers.IO) { connectBluetooth(address) }
     }
 
-    AsyncFunction("stopBluetooth") {
+    AsyncFunction("stopBluetooth") Coroutine {
       withContext(Dispatchers.IO) { stopBluetooth() }
     }
 
-    AsyncFunction("startWifiDirectDiscovery") {
+    AsyncFunction("startWifiDirectDiscovery") Coroutine {
       withContext(Dispatchers.IO) { startWifiDirectDiscovery() }
     }
 
@@ -103,27 +104,27 @@ class VanguardRadioModule : Module() {
       connectWifiDirect(deviceAddress)
     }
 
-    AsyncFunction("stopWifiDirect") {
+    AsyncFunction("stopWifiDirect") Coroutine {
       withContext(Dispatchers.IO) { stopWifiDirect() }
     }
 
-    AsyncFunction("acceptConnection") { requestId: String ->
+    AsyncFunction("acceptConnection") Coroutine { requestId: String ->
       withContext(Dispatchers.IO) { acceptConnection(requestId) }
     }
 
-    AsyncFunction("rejectConnection") { requestId: String ->
+    AsyncFunction("rejectConnection") Coroutine { requestId: String ->
       withContext(Dispatchers.IO) { rejectConnection(requestId) }
     }
 
-    AsyncFunction("sendBytes") { peerId: String, payloadBase64Url: String ->
+    AsyncFunction("sendBytes") Coroutine { peerId: String, payloadBase64Url: String ->
       withContext(Dispatchers.IO) { sendBytes(peerId, payloadBase64Url) }
     }
 
-    AsyncFunction("disconnect") { peerId: String ->
+    AsyncFunction("disconnect") Coroutine { peerId: String ->
       withContext(Dispatchers.IO) { disconnect(peerId) }
     }
 
-    AsyncFunction("stopAll") {
+    AsyncFunction("stopAll") Coroutine {
       withContext(Dispatchers.IO) {
         stopBluetooth()
         stopWifiDirect()
@@ -536,7 +537,6 @@ class VanguardRadioModule : Module() {
       if (Build.VERSION.SDK_INT >= 31) {
         add(Manifest.permission.BLUETOOTH_SCAN)
         add(Manifest.permission.BLUETOOTH_CONNECT)
-        add(Manifest.permission.BLUETOOTH_ADVERTISE)
       } else if (Build.VERSION.SDK_INT >= 23) {
         add(Manifest.permission.ACCESS_FINE_LOCATION)
       }
