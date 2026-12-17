@@ -89,6 +89,16 @@ class VanguardRadioModule : Module() {
       withContext(Dispatchers.IO) { startBluetoothServer() }
     }
 
+    AsyncFunction("requestBluetoothDiscoverable") { durationSeconds: Int ->
+      require(durationSeconds in 60..3600) { "Discoverability duration must be 60-3600 seconds" }
+      if (Build.VERSION.SDK_INT >= 31) requirePermission(Manifest.permission.BLUETOOTH_ADVERTISE)
+      val activity = appContext.currentActivity ?: error("An active Activity is required to request Bluetooth discoverability")
+      val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+        .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, durationSeconds)
+      activity.startActivity(intent)
+      null
+    }
+
     AsyncFunction("connectBluetooth") Coroutine { address: String ->
       withContext(Dispatchers.IO) { connectBluetooth(address) }
     }
@@ -555,6 +565,7 @@ class VanguardRadioModule : Module() {
       if (Build.VERSION.SDK_INT >= 31) {
         add(Manifest.permission.BLUETOOTH_SCAN)
         add(Manifest.permission.BLUETOOTH_CONNECT)
+        add(Manifest.permission.BLUETOOTH_ADVERTISE)
       } else if (Build.VERSION.SDK_INT >= 23) {
         add(Manifest.permission.ACCESS_FINE_LOCATION)
       }
