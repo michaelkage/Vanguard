@@ -7,7 +7,7 @@ import type {
   NearbyTransport,
   TransportState
 } from "./transport";
-import type { RadioConnectionRequest, RadioBytes } from "../../modules/vanguard-radio/src";
+import type { RadioConnectionRequest, RadioPeer, RadioBytes } from "../../modules/vanguard-radio/src";
 
 const radio = requireNativeModule<NativeRadio>("VanguardRadio");
 type NativeRadio = {
@@ -158,8 +158,9 @@ export class AndroidRadioTransport implements NearbyTransport {
   private async ensurePermissions(): Promise<void> {
     const missing = await radio.getMissingPermissions();
     if (missing.length === 0) return;
-    const results = await PermissionsAndroid.requestMultiple(missing as Parameters<typeof PermissionsAndroid.requestMultiple>[0]);
-    if (!missing.every(permission => results[permission] === PermissionsAndroid.RESULTS.GRANTED)) {
+    const required = missing as Parameters<typeof PermissionsAndroid.requestMultiple>[0];
+    const results = await PermissionsAndroid.requestMultiple(required);
+    if (!required.every(permission => results[permission] === PermissionsAndroid.RESULTS.GRANTED)) {
       throw new Error("Bluetooth and Wi-Fi Direct permissions were denied");
     }
   }
