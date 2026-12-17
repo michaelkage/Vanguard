@@ -14,6 +14,7 @@ type NativeRadio = {
   getMissingPermissions(): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
   startBluetoothServer(): Promise<void>;
+  requestBluetoothDiscoverable(durationSeconds: number): Promise<void>;
   connectBluetooth(address: string): Promise<void>;
   stopBluetooth(): Promise<void>;
   startWifiDirectDiscovery(): Promise<void>;
@@ -86,6 +87,7 @@ export class AndroidRadioTransport implements NearbyTransport {
 
   async startAdvertising(_serviceId: string, _endpointName: string): Promise<void> {
     await this.ensurePermissions();
+    await radio.requestBluetoothDiscoverable(300);
     await radio.startBluetoothServer();
     this.currentState = "advertising";
   }
