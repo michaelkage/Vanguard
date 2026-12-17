@@ -67,4 +67,4 @@ The native Android identity, Nearby, and Bluetooth/Wi-Fi Direct modules are comp
 
 Do not use this foundation for payments, emergency services, or high-value authorization.
 
-See `protocol/PROTOCOL.md`, `protocol/AUTHOR_REGISTRY.md`, `protocol/PEER_SESSION.md`, `protocol/ROADMAP.md`, and `docs/ARCHITECTURE_DECISIONS.md`.
+See `protocol/PROTOCOL.md`, `protocol/AUTHOR_REGISTRY.md`, `protocol/PEER_SESSION.md`, `protocol/RADIO_TRANSPORTS.md`, `protocol/ROADMAP.md`, and `docs/ARCHITECTURE_DECISIONS.md`.
