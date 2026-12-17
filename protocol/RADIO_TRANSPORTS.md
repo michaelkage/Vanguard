@@ -7,7 +7,7 @@ Status: native Bluetooth Classic and Wi-Fi Direct socket implementations are pre
 - Uses Android `BluetoothAdapter` discovery and secure RFCOMM sockets.
 - Both devices use the same fixed Vanguard RFCOMM service UUID.
 - A listening device starts an RFCOMM server socket.
-- The app requests temporary system-level discoverability (default five minutes); Android displays its own consent dialog. If the user declines or the discoverability window expires, the device may not appear in another device's Classic discovery results.
+- The app requests temporary system-level discoverability (default five minutes); Android displays its own consent dialog. The native call waits for the Activity result and starts the RFCOMM listener only after the user approves. A decline rejects advertising startup.
 - Connecting to an unpaired device can trigger Android's system pairing flow. Pairing is controlled by Android, not silently forced by Vanguard.
 - Incoming RFCOMM sockets are held pending an explicit app approval. The request expires after 30 seconds.
 - RFCOMM is stream-oriented, so Vanguard adds a four-byte big-endian length prefix to each frame.
@@ -40,14 +40,16 @@ The adapter must eventually connect the peer-session handshake control frames to
 
 ## Permissions and platform behavior
 
-The module declares Bluetooth Classic, Bluetooth scan/connect/advertise, Wi-Fi state, network state, internet, location on Android versions that require it, and `NEARBY_WIFI_DEVICES` on Android 13+. Runtime permissions are checked before radio operations. Bluetooth discoverability is a separate Android system consent prompt.
+The module declares Bluetooth Classic, Bluetooth scan/connect/advertise, Wi-Fi state, network state, internet, location on Android versions that require it, and `NEARBY_WIFI_DEVICES` on Android 13+. Runtime permissions are checked per operation: Bluetooth scanning, Bluetooth connection, Bluetooth discoverability, and Wi-Fi Direct do not unnecessarily request one another's permissions. Concurrent permission prompts are serialized. Bluetooth discoverability is a separate Android system consent prompt and its result is awaited.
+
+Android 17 (API 37) requires `ACCESS_LOCAL_NETWORK` for raw local TCP sockets when the app targets API 37 or higher. Vanguard's Wi-Fi Direct transport uses a local TCP socket, so the target-SDK 37 upgrade must add the manifest declaration and runtime permission flow before that upgrade. Do not request `ACCESS_LOCAL_NETWORK` while targeting API 36 or lower; Android's current guidance says the permission is not required for those target levels. See the [Android local network permission guidance](https://developer.android.com/privacy-and-security/local-network-permission).
 
 Android may suspend background discovery and sockets when the app is backgrounded or the process is reclaimed. Vanguard does not promise continuous background mesh availability. A foreground service and its notification/policy requirements are a separate future design decision.
 
 ## Validation still required
 
-- CI compilation and Expo module autolinking.
-- Android instrumentation tests for frame boundaries, request expiry, teardown, and concurrent socket behavior.
+- CI compilation, Expo module autolinking, and the native frame-codec JVM tests (fragmented reads, maximum frame, malformed lengths, and truncation).
+- Android instrumentation tests for request expiry, teardown, permission revocation, and concurrent socket behavior.
 - Two physical Android devices for Bluetooth discovery, pairing, RFCOMM accept/reject, fragmented stream reads, reconnect, and radio toggling.
 - Two physical Android devices for Wi-Fi Direct discovery, both group-owner roles, TCP startup races, accept/reject, reconnect, and disconnect cleanup.
 - Real-device end-to-end authenticated handshake, key confirmation, encrypted packet exchange and transport-delivery semantics before private application traffic is enabled.
