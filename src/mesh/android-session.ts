@@ -1,4 +1,5 @@
 import { AndroidNearbyTransport } from "./transport";
+import { AndroidRadioTransport } from "./radio-transport";
 import type { NearbyMeshSession } from "./session";
 import { NearbyMeshSession as MeshSession } from "./session";
 import type { MeshSessionCallbacks } from "./session";
@@ -49,6 +50,46 @@ export function createAndroidNearbyMeshSession(
   options: AndroidNearbyMeshSessionOptions
 ): AndroidNearbyMeshSessionHandle {
   const transport = new AndroidNearbyTransport();
+  let session: NearbyMeshSession;
+  try {
+    session = new MeshSession({
+      ...options,
+      transport,
+      signatureVerifier: nativeEventSignatureVerifier
+    });
+  } catch (error) {
+    transport.dispose();
+    throw error;
+  }
+
+  return {
+    session,
+    transport,
+    async dispose() {
+      try {
+        await session.stop();
+      } finally {
+        transport.dispose();
+      }
+    }
+  };
+}
+
+
+export interface AndroidRadioMeshSessionHandle {
+  readonly session: NearbyMeshSession;
+  readonly transport: AndroidRadioTransport;
+  dispose(): Promise<void>;
+}
+
+/**
+ * Android-only multi-radio composition. Bluetooth Classic and Wi-Fi Direct
+ * share the same verified ingress and authenticated event protocol.
+ */
+export function createAndroidRadioMeshSession(
+  options: AndroidNearbyMeshSessionOptions
+): AndroidRadioMeshSessionHandle {
+  const transport = new AndroidRadioTransport();
   let session: NearbyMeshSession;
   try {
     session = new MeshSession({
