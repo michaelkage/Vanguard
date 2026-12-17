@@ -36,6 +36,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -73,7 +74,7 @@ class VanguardRadioModule : Module() {
   private var wifiLocalService: WifiP2pDnsSdServiceInfo? = null
   private val wifiServiceNames = ConcurrentHashMap<String, String>()
   private val wifiServiceTxtRecords = ConcurrentHashMap<String, Map<String, String>>()
-  private val wifiAdvertisedPeers = ConcurrentHashMap.newKeySet<String>()
+  private val wifiAdvertisedPeers: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
   @Volatile private var closed = false
   private var discoverabilityPromise: Promise? = null
 
