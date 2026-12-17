@@ -1,6 +1,7 @@
 import { EventEmitter, requireNativeModule } from "expo-modules-core";
 
 export type RadioTransport = "bluetooth" | "wifi_direct";
+export type RadioPermissionScope = RadioTransport | "all" | "bluetooth_advertise" | "bluetooth_connect";
 export interface RadioPeer {
   readonly transport: RadioTransport;
   readonly peerId: string;
@@ -31,7 +32,7 @@ export interface RadioError {
 }
 
 interface NativeRadioModule {
-  getMissingPermissions(transport?: RadioTransport | "all"): Promise<string[]>;
+  getMissingPermissions(transport?: RadioPermissionScope): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
   startBluetoothServer(): Promise<void>;
   requestBluetoothDiscoverable(durationSeconds: number): Promise<boolean>;
@@ -52,7 +53,7 @@ interface NativeEventEmitter { addListener<T>(eventName: string, listener: (even
 const emitter = new EventEmitter(native as never) as unknown as NativeEventEmitter;
 
 export const VanguardRadio = {
-  getMissingPermissions: (transport: RadioTransport | "all" = "all") => native.getMissingPermissions(transport),
+  getMissingPermissions: (transport: RadioPermissionScope = "all") => native.getMissingPermissions(transport),
   startBluetoothDiscovery: () => native.startBluetoothDiscovery(),
   startBluetoothServer: () => native.startBluetoothServer(),
   requestBluetoothDiscoverable: (durationSeconds = 300) => native.requestBluetoothDiscoverable(durationSeconds),
