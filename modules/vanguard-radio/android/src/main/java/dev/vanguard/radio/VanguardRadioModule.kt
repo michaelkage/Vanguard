@@ -63,6 +63,7 @@ class VanguardRadioModule : Module() {
   private var wifiReceiverRegistered = false
   private var wifiServer: ServerSocket? = null
   private var requestedWifiPeerId: String? = null
+  @Volatile private var wifiGroupFormed = false
   private var closed = false
 
   override fun definition() = ModuleDefinition {
@@ -377,12 +378,14 @@ class VanguardRadioModule : Module() {
 
   private fun handleWifiConnectionInfo(info: WifiP2pInfo) {
     if (!info.groupFormed) {
+      wifiGroupFormed = false
       closeWifiServer()
       connections.keys.filter { it.startsWith("p2p:") }.forEach { disconnect(it) }
       pending.entries.filter { it.value.transport == "wifi_direct" }.forEach { rejectConnection(it.key) }
       sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "disconnected"))
       return
     }
+    wifiGroupFormed = true
     if (info.isGroupOwner) {
       startWifiGroupOwnerServer()
     } else {
@@ -440,6 +443,7 @@ class VanguardRadioModule : Module() {
   }
 
   private fun stopWifiDirect() {
+    wifiGroupFormed = false
     closeWifiServer()
     val manager = wifiManager
     val channel = wifiChannel
