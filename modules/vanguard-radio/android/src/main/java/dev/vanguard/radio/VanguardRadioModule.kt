@@ -17,6 +17,8 @@ import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
+import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceInfo
+import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceRequest
 import android.os.Build
 import android.util.Base64
 import expo.modules.kotlin.Promise
@@ -65,6 +67,12 @@ class VanguardRadioModule : Module() {
   @Volatile private var wifiServer: ServerSocket? = null
   @Volatile private var requestedWifiPeerId: String? = null
   @Volatile private var wifiGroupFormed = false
+  @Volatile private var wifiServiceRequestPending = false
+  private var wifiServiceRequest: WifiP2pDnsSdServiceRequest? = null
+  private var wifiLocalService: WifiP2pDnsSdServiceInfo? = null
+  private val wifiServiceNames = ConcurrentHashMap<String, String>()
+  private val wifiServiceTxtRecords = ConcurrentHashMap<String, Map<String, String>>()
+  private val wifiAdvertisedPeers = ConcurrentHashMap.newKeySet<String>()
   @Volatile private var closed = false
   private var discoverabilityPromise: Promise? = null
 
@@ -133,8 +141,20 @@ class VanguardRadioModule : Module() {
       withContext(Dispatchers.IO) { stopBluetooth() }
     }
 
-    AsyncFunction("startWifiDirectDiscovery") Coroutine {
-      withContext(Dispatchers.IO) { startWifiDirectDiscovery() }
+    AsyncFunction("startWifiDirectAdvertising") { endpointName: String, promise: Promise ->
+      try {
+        startWifiDirectAdvertising(endpointName, promise)
+      } catch (error: Exception) {
+        promise.reject("ERR_WIFI_DIRECT_ADVERTISE", error.message, error)
+      }
+    }
+
+    AsyncFunction("startWifiDirectDiscovery") { promise: Promise ->
+      try {
+        startWifiDirectDiscovery(promise)
+      } catch (error: Exception) {
+        promise.reject("ERR_WIFI_DIRECT_DISCOVERY", error.message, error)
+      }
     }
 
     AsyncFunction("connectWifiDirect") { deviceAddress: String ->
