@@ -17,7 +17,6 @@ type NativeRadio = {
   connectBluetooth(address: string): Promise<void>;
   stopBluetooth(): Promise<void>;
   startWifiDirectAdvertising(endpointName: string): Promise<void>;
-  startWifiDirectAdvertising(endpointName: string): Promise<void>;
   startWifiDirectDiscovery(): Promise<void>;
   connectWifiDirect(address: string): Promise<void>;
   stopWifiDirect(): Promise<void>;
