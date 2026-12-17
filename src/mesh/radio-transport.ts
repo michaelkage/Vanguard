@@ -46,14 +46,18 @@ export class AndroidRadioTransport implements NearbyTransport {
   private readonly errors = new Set<Listener<{ code: string; deviceId?: string }>>();
   private readonly pendingRequests = new Map<string, string>();
   private readonly subscriptions: Array<{ remove(): void }>;
+  private readonly native: NativeRadio;
+  private readonly emitter: NativeEventEmitter;
 
   constructor() {
     if (Platform.OS !== "android") throw new Error("AndroidRadioTransport is Android-only");
+    this.native = requireNativeModule<NativeRadio>("VanguardRadio");
+    this.emitter = new EventEmitter(this.native as never) as unknown as NativeEventEmitter;
     this.subscriptions = [
-      emitter.addListener("onPeerFound", (peer: RadioPeer) => {
+      this.emitter.addListener("onPeerFound", (peer: RadioPeer) => {
         this.peers.forEach(listener => listener({ deviceId: peer.peerId, displayName: peer.name }));
       }),
-      emitter.addListener("onPeerLost", (event: { peerId: string }) => {
+      this.emitter.addListener("onPeerLost", (event: { peerId: string }) => {
         this.peerLost.forEach(listener => listener(event.peerId));
       }),
       emitter.addListener("onConnectionRequest", (request: RadioConnectionRequest) => {
@@ -88,7 +92,7 @@ export class AndroidRadioTransport implements NearbyTransport {
 
   async startAdvertising(_serviceId: string, _endpointName: string): Promise<void> {
     await this.ensurePermissions("bluetooth");
-    await radio.requestBluetoothDiscoverable(300);
+    await this.native.requestBluetoothDiscoverable(300);
     await radio.startBluetoothServer();
     this.currentState = "advertising";
   }
