@@ -13,7 +13,7 @@ type NativeRadio = {
   getMissingPermissions(transport?: "bluetooth" | "wifi_direct" | "all"): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
   startBluetoothServer(): Promise<void>;
-  requestBluetoothDiscoverable(durationSeconds: number): Promise<void>;
+  requestBluetoothDiscoverable(durationSeconds: number): Promise<boolean>;
   connectBluetooth(address: string): Promise<void>;
   stopBluetooth(): Promise<void>;
   startWifiDirectDiscovery(): Promise<void>;
@@ -90,7 +90,8 @@ export class AndroidRadioTransport implements NearbyTransport {
 
   async startAdvertising(_serviceId: string, _endpointName: string): Promise<void> {
     await this.ensurePermissions("bluetooth");
-    await this.native.requestBluetoothDiscoverable(300);
+    const discoverable = await this.native.requestBluetoothDiscoverable(300);
+    if (!discoverable) throw new Error("Bluetooth discoverability was not approved");
     await this.native.startBluetoothServer();
     this.currentState = "advertising";
   }
