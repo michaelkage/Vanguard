@@ -9,7 +9,6 @@ import type {
 } from "./transport";
 import type { RadioConnectionRequest, RadioPeer, RadioBytes } from "../../modules/vanguard-radio/src";
 
-const radio = requireNativeModule<NativeRadio>("VanguardRadio");
 type NativeRadio = {
   getMissingPermissions(transport?: "bluetooth" | "wifi_direct" | "all"): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
@@ -27,7 +26,6 @@ type NativeRadio = {
   stopAll(): Promise<void>;
 };
 interface NativeEventEmitter { addListener<T>(eventName: string, listener: (event: T) => void): { remove(): void } }
-const emitter = new EventEmitter(radio as never) as unknown as NativeEventEmitter;
 
 type Listener<T> = (value: T) => void;
 
@@ -48,6 +46,8 @@ export class AndroidRadioTransport implements NearbyTransport {
   private readonly subscriptions: Array<{ remove(): void }>;
   private readonly native: NativeRadio;
   private readonly emitter: NativeEventEmitter;
+  private readonly native: NativeRadio;
+  private readonly emitter: NativeEventEmitter;
 
   constructor() {
     if (Platform.OS !== "android") throw new Error("AndroidRadioTransport is Android-only");
@@ -60,7 +60,7 @@ export class AndroidRadioTransport implements NearbyTransport {
       this.emitter.addListener("onPeerLost", (event: { peerId: string }) => {
         this.peerLost.forEach(listener => listener(event.peerId));
       }),
-      emitter.addListener("onConnectionRequest", (request: RadioConnectionRequest) => {
+      this.emitter.addListener("onConnectionRequest", (request: RadioConnectionRequest) => {
         this.pendingRequests.set(request.peerId, request.requestId);
         this.requests.forEach(listener => listener({
           deviceId: request.peerId,
@@ -69,18 +69,18 @@ export class AndroidRadioTransport implements NearbyTransport {
           isIncomingConnection: true
         }));
       }),
-      emitter.addListener("onConnectionStateChanged", (event: { peerId: string; state: string }) => {
+      this.emitter.addListener("onConnectionStateChanged", (event: { peerId: string; state: string }) => {
         if (event.state === "connected") this.currentState = "connected";
         else if (event.state === "disconnected" && this.currentState === "connected") this.currentState = "idle";
       }),
-      emitter.addListener("onBytesReceived", (event: RadioBytes) => {
+      this.emitter.addListener("onBytesReceived", (event: RadioBytes) => {
         const bytes = decodeBase64Url(event.payloadBase64Url);
         this.payloads.forEach(listener => listener(event.peerId, bytes));
       }),
-      emitter.addListener("onTransportError", (event: { code: string; message?: string }) => {
+      this.emitter.addListener("onTransportError", (event: { code: string; message?: string }) => {
         this.errors.forEach(listener => listener({ code: event.code }));
       }),
-      emitter.addListener("onTransportStateChanged", (event: { state: string }) => {
+      this.emitter.addListener("onTransportStateChanged", (event: { state: string }) => {
         if (event.state === "stopped") this.currentState = "idle";
         else if (event.state === "discovering") this.currentState = "discovering";
         else if (event.state === "listening" || event.state === "group_owner_listening") this.currentState = "advertising";
@@ -93,7 +93,7 @@ export class AndroidRadioTransport implements NearbyTransport {
   async startAdvertising(_serviceId: string, _endpointName: string): Promise<void> {
     await this.ensurePermissions("bluetooth");
     await this.native.requestBluetoothDiscoverable(300);
-    await radio.startBluetoothServer();
+    await this.native.startBluetoothServer();
     this.currentState = "advertising";
   }
 
@@ -102,14 +102,14 @@ export class AndroidRadioTransport implements NearbyTransport {
     let started = 0;
     try {
       await this.ensurePermissions("bluetooth");
-      await radio.startBluetoothDiscovery();
+      await this.native.startBluetoothDiscovery();
       started += 1;
     } catch (error) {
       failures.push(error);
     }
     try {
       await this.ensurePermissions("wifi_direct");
-      await radio.startWifiDirectDiscovery();
+      await this.native.startWifiDirectDiscovery();
       started += 1;
     } catch (error) {
       failures.push(error);
@@ -127,11 +127,11 @@ export class AndroidRadioTransport implements NearbyTransport {
     const address = deviceId.slice(separator + 1);
     if (transport === "bt") {
       await this.ensurePermissions("bluetooth");
-      return radio.connectBluetooth(address);
+      return this.native.connectBluetooth(address);
     }
     if (transport === "p2p") {
       await this.ensurePermissions("wifi_direct");
-      return radio.connectWifiDirect(address);
+      return this.native.connectWifiDirect(address);
     }
     throw new TypeError("Unsupported radio transport");
   }
@@ -139,26 +139,26 @@ export class AndroidRadioTransport implements NearbyTransport {
   async acceptConnection(deviceId: string): Promise<void> {
     const requestId = this.pendingRequests.get(deviceId);
     if (!requestId) throw new Error("No pending radio request for this peer");
-    await radio.acceptConnection(requestId);
+    await this.native.acceptConnection(requestId);
     this.pendingRequests.delete(deviceId);
   }
 
   async rejectConnection(deviceId: string): Promise<void> {
     const requestId = this.pendingRequests.get(deviceId);
     if (!requestId) throw new Error("No pending radio request for this peer");
-    await radio.rejectConnection(requestId);
+    await this.native.rejectConnection(requestId);
     this.pendingRequests.delete(deviceId);
   }
 
   async send(deviceId: string, payload: Uint8Array): Promise<void> {
     if (payload.byteLength < 1 || payload.byteLength > 24 * 1024) throw new RangeError("Radio frame must contain 1-24576 bytes");
-    await radio.sendBytes(deviceId, encodeBase64Url(payload));
+    await this.native.sendBytes(deviceId, encodeBase64Url(payload));
   }
 
-  disconnect(deviceId: string): Promise<void> { return radio.disconnect(deviceId); }
+  disconnect(deviceId: string): Promise<void> { return this.native.disconnect(deviceId); }
 
   async stop(): Promise<void> {
-    await radio.stopAll();
+    await this.native.stopAll();
     this.pendingRequests.clear();
     this.currentState = "idle";
   }
@@ -178,7 +178,7 @@ export class AndroidRadioTransport implements NearbyTransport {
   }
 
   private async ensurePermissions(scope: "bluetooth" | "wifi_direct"): Promise<void> {
-    const missing = await radio.getMissingPermissions(scope);
+    const missing = await this.native.getMissingPermissions(scope);
     if (missing.length === 0) return;
     const required = missing as Parameters<typeof PermissionsAndroid.requestMultiple>[0];
     const results = await PermissionsAndroid.requestMultiple(required);
