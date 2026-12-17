@@ -55,16 +55,16 @@ class VanguardRadioModule : Module() {
   private val lock = Any()
 
   private var bluetoothAdapter: BluetoothAdapter? = null
-  private var bluetoothServer: BluetoothServerSocket? = null
+  @Volatile private var bluetoothServer: BluetoothServerSocket? = null
   private var bluetoothDiscoveryReceiver: BroadcastReceiver? = null
   private var wifiManager: WifiP2pManager? = null
   private var wifiChannel: WifiP2pManager.Channel? = null
   private var wifiReceiver: BroadcastReceiver? = null
   private var wifiReceiverRegistered = false
-  private var wifiServer: ServerSocket? = null
-  private var requestedWifiPeerId: String? = null
+  @Volatile private var wifiServer: ServerSocket? = null
+  @Volatile private var requestedWifiPeerId: String? = null
   @Volatile private var wifiGroupFormed = false
-  private var closed = false
+  @Volatile private var closed = false
 
   override fun definition() = ModuleDefinition {
     Name("VanguardRadio")
@@ -417,29 +417,51 @@ class VanguardRadioModule : Module() {
   }
 
   private fun startWifiGroupOwnerServer() {
-    if (wifiServer?.isClosed == false) return
+    synchronized(lock) {
+      if (wifiServer?.isClosed == false) return
+      // Reserve startup so repeated P2P broadcasts cannot launch competing binds.
+      wifiServer = ServerSocket()
+    }
     io.execute {
       var server: ServerSocket? = null
       try {
-        server = ServerSocket(WIFI_PORT)
-        wifiServer = server
+        server = ServerSocket()
+        server.reuseAddress = true
+        server.bind(InetSocketAddress(WIFI_PORT))
+        synchronized(lock) {
+          if (!wifiGroupFormed || closed) {
+            server.close()
+            return@execute
+          }
+          wifiServer?.close()
+          wifiServer = server
+        }
         sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "group_owner_listening"))
-        while (!closed && wifiServer === server && !server.isClosed) {
+        while (!closed && wifiGroupFormed && wifiServer === server && !server.isClosed) {
           val socket = server.accept()
           val host = socket.inetAddress?.hostAddress ?: "unknown"
           holdIncoming("wifi_direct", host, "Wi-Fi Direct peer", socket)
         }
       } catch (error: Exception) {
-        if (!closed && wifiServer === server) emitError("wifi_direct_accept_failed", error.message)
+        synchronized(lock) {
+          try { wifiServer?.close() } catch (_: Exception) {}
+          wifiServer = null
+        }
+        if (!closed && wifiGroupFormed) emitError("wifi_direct_accept_failed", error.message)
       } finally {
+        synchronized(lock) {
+          if (wifiServer === server) wifiServer = null
+        }
         try { server?.close() } catch (_: Exception) {}
       }
     }
   }
 
   private fun closeWifiServer() {
-    try { wifiServer?.close() } catch (_: Exception) {}
-    wifiServer = null
+    synchronized(lock) {
+      try { wifiServer?.close() } catch (_: Exception) {}
+      wifiServer = null
+    }
   }
 
   private fun stopWifiDirect() {
