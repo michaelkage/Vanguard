@@ -20,6 +20,7 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceInfo
 import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceRequest
 import android.os.Build
+import android.os.ParcelUuid
 import android.util.Base64
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
@@ -255,7 +256,26 @@ class VanguardRadioModule : Module() {
               } ?: return
               val address = device.address ?: return
               bluetoothPeers[address] = device
-              emitPeerFound("bluetooth", address, device.name ?: "Bluetooth device")
+              device.fetchUuidsWithSdp()
+            }
+            BluetoothDevice.ACTION_UUID -> {
+              val device = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+              } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+              } ?: return
+              val uuids = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID, ParcelUuid::class.java)
+              } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID)?.filterIsInstance<ParcelUuid>()?.toTypedArray()
+              }
+              if (uuids?.any { it.uuid == SERVICE_UUID } == true) {
+                val address = device.address ?: return
+                bluetoothPeers[address] = device
+                emitPeerFound("bluetooth", address, device.name ?: "Vanguard device")
+              }
             }
             BluetoothAdapter.ACTION_DISCOVERY_FINISHED ->
               sendEvent("onTransportStateChanged", mapOf("transport" to "bluetooth", "state" to "discovery_finished"))
@@ -264,6 +284,7 @@ class VanguardRadioModule : Module() {
       }
       val filter = IntentFilter().apply {
         addAction(BluetoothDevice.ACTION_FOUND)
+        addAction(BluetoothDevice.ACTION_UUID)
         addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
       }
       if (Build.VERSION.SDK_INT >= 33) requireContext().registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
