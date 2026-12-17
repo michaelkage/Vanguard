@@ -417,10 +417,9 @@ class VanguardRadioModule : Module() {
   }
 
   private fun startWifiGroupOwnerServer() {
-    synchronized(lock) {
+    val reservation = synchronized(lock) {
       if (wifiServer?.isClosed == false) return
-      // Reserve startup so repeated P2P broadcasts cannot launch competing binds.
-      wifiServer = ServerSocket()
+      ServerSocket().also { wifiServer = it }
     }
     io.execute {
       var server: ServerSocket? = null
@@ -429,11 +428,10 @@ class VanguardRadioModule : Module() {
         server.reuseAddress = true
         server.bind(InetSocketAddress(WIFI_PORT))
         synchronized(lock) {
-          if (!wifiGroupFormed || closed) {
+          if (wifiServer !== reservation || !wifiGroupFormed || closed) {
             server.close()
             return@execute
           }
-          wifiServer?.close()
           wifiServer = server
         }
         sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "group_owner_listening"))
@@ -444,8 +442,10 @@ class VanguardRadioModule : Module() {
         }
       } catch (error: Exception) {
         synchronized(lock) {
-          try { wifiServer?.close() } catch (_: Exception) {}
-          wifiServer = null
+          if (wifiServer === reservation || wifiServer === server) {
+            try { wifiServer?.close() } catch (_: Exception) {}
+            wifiServer = null
+          }
         }
         if (!closed && wifiGroupFormed) emitError("wifi_direct_accept_failed", error.message)
       } finally {
@@ -453,6 +453,7 @@ class VanguardRadioModule : Module() {
           if (wifiServer === server) wifiServer = null
         }
         try { server?.close() } catch (_: Exception) {}
+        try { reservation.close() } catch (_: Exception) {}
       }
     }
   }
