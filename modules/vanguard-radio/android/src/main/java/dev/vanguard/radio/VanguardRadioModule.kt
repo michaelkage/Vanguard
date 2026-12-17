@@ -56,6 +56,7 @@ class VanguardRadioModule : Module() {
   private val connections = ConcurrentHashMap<String, RadioConnection>()
   private val pending = ConcurrentHashMap<String, PendingConnection>()
   private val bluetoothPeers = ConcurrentHashMap<String, BluetoothDevice>()
+  private val bluetoothAdvertisedPeers: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
   private val wifiPeers = ConcurrentHashMap<String, WifiP2pDevice>()
   private val lock = Any()
 
@@ -275,7 +276,9 @@ class VanguardRadioModule : Module() {
               if (uuids?.any { it.uuid == SERVICE_UUID } == true) {
                 val address = device.address ?: return
                 bluetoothPeers[address] = device
-                emitPeerFound("bluetooth", address, device.name ?: "Vanguard device")
+                if (bluetoothAdvertisedPeers.add(address)) {
+                  emitPeerFound("bluetooth", address, device.name ?: "Vanguard device")
+                }
               }
             }
             BluetoothAdapter.ACTION_DISCOVERY_FINISHED ->
@@ -327,6 +330,7 @@ class VanguardRadioModule : Module() {
   private fun connectBluetooth(address: String) {
     requireBluetoothPermissions()
     require(address.matches(Regex("(?i)^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) { "Invalid Bluetooth device address" }
+    require(address in bluetoothAdvertisedPeers) { "Bluetooth peer does not advertise Vanguard RFCOMM service UUID" }
     val value = adapter()
     if (value.isDiscovering) value.cancelDiscovery()
     val device = bluetoothPeers[address] ?: value.getRemoteDevice(address)
@@ -354,6 +358,10 @@ class VanguardRadioModule : Module() {
       try { requireContext().unregisterReceiver(it) } catch (_: Exception) {}
     }
     bluetoothDiscoveryReceiver = null
+    bluetoothAdvertisedPeers.toList().forEach { address ->
+      sendEvent("onPeerLost", mapOf("transport" to "bluetooth", "peerId" to "bt:$address"))
+    }
+    bluetoothAdvertisedPeers.clear()
     bluetoothPeers.clear()
     connections.values.filter { it.transport == "bluetooth" }.map { it.peerId }.forEach(::disconnect)
     sendEvent("onTransportStateChanged", mapOf("transport" to "bluetooth", "state" to "stopped"))
