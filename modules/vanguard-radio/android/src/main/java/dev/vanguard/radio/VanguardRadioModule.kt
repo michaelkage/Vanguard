@@ -27,7 +27,6 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.io.EOFException
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -533,17 +532,17 @@ class VanguardRadioModule : Module() {
         else -> error("Unsupported radio socket")
       }
       while (!closed && connections[connection.peerId] === connection) {
-        val length = try { input.readInt() } catch (_: EOFException) { break }
-        if (length !in 1..MAX_PACKET_BYTES) throw IOException("Invalid Vanguard radio frame length: $length")
-        val payload = ByteArray(length)
-        input.readFully(payload)
-        sendEvent("onBytesReceived", mapOf(
-          "transport" to connection.transport,
-          "peerId" to connection.peerId,
-          "payloadBase64Url" to encodeUrl(payload),
-          "byteLength" to payload.size
-        ))
-        payload.fill(0)
+        val payload = RadioFrameCodec.readFrame(input) ?: break
+        try {
+          sendEvent("onBytesReceived", mapOf(
+            "transport" to connection.transport,
+            "peerId" to connection.peerId,
+            "payloadBase64Url" to encodeUrl(payload),
+            "byteLength" to payload.size
+          ))
+        } finally {
+          payload.fill(0)
+        }
       }
     } catch (error: Exception) {
       if (!closed) emitError("radio_read_failed", error.message)
@@ -555,19 +554,20 @@ class VanguardRadioModule : Module() {
   private fun sendBytes(peerId: String, encoded: String): Map<String, Any> {
     val connection = connections[peerId] ?: error("Radio peer is not connected")
     val bytes = decodeUrl(encoded)
-    require(bytes.isNotEmpty() && bytes.size <= MAX_PACKET_BYTES) { "Payload must be between 1 and $MAX_PACKET_BYTES bytes" }
-    synchronized(connection.writeLock) {
-      val output = when (val socket = connection.socket) {
-        is BluetoothSocket -> DataOutputStream(BufferedOutputStream(socket.outputStream))
-        is Socket -> DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
-        else -> error("Unsupported radio socket")
+    val byteLength = bytes.size
+    try {
+      synchronized(connection.writeLock) {
+        val output = when (val socket = connection.socket) {
+          is BluetoothSocket -> DataOutputStream(BufferedOutputStream(socket.outputStream))
+          is Socket -> DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+          else -> error("Unsupported radio socket")
+        }
+        RadioFrameCodec.writeFrame(output, bytes)
       }
-      output.writeInt(bytes.size)
-      output.write(bytes)
-      output.flush()
+    } finally {
+      bytes.fill(0)
     }
-    bytes.fill(0)
-    return mapOf("queued" to true, "byteLength" to bytes.size)
+    return mapOf("queued" to true, "byteLength" to byteLength)
   }
 
   private fun disconnect(peerId: String) {
@@ -615,9 +615,15 @@ class VanguardRadioModule : Module() {
     Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 
   private fun decodeUrl(value: String): ByteArray {
-    require(value.isNotEmpty() && value.matches(Regex("^[A-Za-z0-9_-]+$"))) { "Invalid base64url payload" }
+    val maxEncodedLength = ((RadioFrameCodec.MAX_FRAME_BYTES + 2) / 3) * 4
+    require(value.isNotEmpty() && value.length <= maxEncodedLength && value.matches(Regex("^[A-Za-z0-9_-]+$"))) {
+      "Invalid or oversized base64url payload"
+    }
     val bytes = Base64.decode(value, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-    require(encodeUrl(bytes) == value) { "Non-canonical base64url payload" }
+    if (bytes.size !in 1..RadioFrameCodec.MAX_FRAME_BYTES || encodeUrl(bytes) != value) {
+      bytes.fill(0)
+      throw IllegalArgumentException("Invalid or non-canonical base64url payload")
+    }
     return bytes
   }
 
