@@ -342,17 +342,20 @@ class VanguardRadioModule : Module() {
     val context = requireContext()
     val manager = context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
       ?: error("Wi-Fi Direct is not supported on this device")
-    if (wifiChannel == null) {
-      wifiManager = manager
-      wifiChannel = manager.initialize(context, context.mainLooper) {
-        emitError("wifi_direct_channel_disconnected", "Wi-Fi Direct channel was disconnected")
+    return synchronized(lock) {
+      if (wifiChannel == null) {
+        wifiManager = manager
+        wifiChannel = manager.initialize(context, context.mainLooper) {
+          emitError("wifi_direct_channel_disconnected", "Wi-Fi Direct channel was disconnected")
+        }
       }
+      manager to requireNotNull(wifiChannel)
     }
-    return manager to requireNotNull(wifiChannel)
   }
 
   private fun ensureWifiReceiver(manager: WifiP2pManager, channel: WifiP2pManager.Channel) {
-    if (wifiReceiverRegistered) return
+    synchronized(lock) {
+      if (wifiReceiverRegistered) return
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
@@ -395,7 +398,8 @@ class VanguardRadioModule : Module() {
     if (Build.VERSION.SDK_INT >= 33) requireContext().registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
     else @Suppress("DEPRECATION") requireContext().registerReceiver(receiver, filter)
     wifiReceiver = receiver
-    wifiReceiverRegistered = true
+      wifiReceiverRegistered = true
+    }
   }
 
   private fun startWifiDirectAdvertising(endpointName: String, promise: Promise) {
@@ -630,15 +634,17 @@ class VanguardRadioModule : Module() {
         manager.removeGroup(channel, null)
       } catch (_: Exception) {}
     }
-    wifiReceiver?.let {
-      try { requireContext().unregisterReceiver(it) } catch (_: Exception) {}
+    val receiver = synchronized(lock) {
+      wifiReceiver.also {
+        wifiReceiver = null
+        wifiReceiverRegistered = false
+        wifiServiceRequest = null
+        wifiLocalService = null
+        wifiServiceRequestPending = false
+      }
     }
-    wifiReceiver = null
-    wifiReceiverRegistered = false
-    synchronized(lock) {
-      wifiServiceRequest = null
-      wifiLocalService = null
-      wifiServiceRequestPending = false
+    receiver?.let {
+      try { requireContext().unregisterReceiver(it) } catch (_: Exception) {}
     }
     wifiAdvertisedPeers.toList().forEach { address ->
       sendEvent("onPeerLost", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$address"))
