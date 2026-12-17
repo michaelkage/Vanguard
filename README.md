@@ -18,7 +18,7 @@ Validate the manual locally with `node --test scripts/site.node.mjs`.
 - Expo SecureStore for the SQLCipher database key.
 - A 50 MiB logical event-store budget; expired events and oldest server-confirmed events are pruned before rejecting new storage. Pending/unconfirmed events are never silently discarded. SQLite page files and WAL overhead mean this is not a hard physical disk-usage ceiling.
 - Native Android Ed25519 identity module; private PKCS#8 bytes are AES-GCM encrypted at rest with an Android Keystore-managed wrapping key.
-- Native Android radio transports: Google Nearby Connections 19.5.1, Bluetooth Classic secure RFCOMM sockets, and Wi-Fi Direct peer discovery/group negotiation with TCP sockets. The RFCOMM/Wi-Fi Direct module uses explicit inbound approval and bounded length-prefixed byte frames (24 KiB Vanguard packet ceiling). Bluetooth discoverability requires a system consent prompt; Wi-Fi Direct requires the Android device to support Wi-Fi P2P.
+- Native Android radio transports: Google Nearby Connections 19.5.1, Bluetooth Classic secure RFCOMM sockets with SDP UUID filtering, and Wi-Fi Direct DNS-SD service advertisement/discovery, group negotiation, and TCP sockets. The RFCOMM/Wi-Fi Direct module uses explicit inbound approval and bounded length-prefixed byte frames (24 KiB Vanguard packet ceiling). Bluetooth discoverability requires system consent; Wi-Fi Direct requires Android Wi-Fi P2P support.
 - Supabase Postgres and Edge Functions as the authoritative synchronization and policy boundary.
 
 ## Repository structure
