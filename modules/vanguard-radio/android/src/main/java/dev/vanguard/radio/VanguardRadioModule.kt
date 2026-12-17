@@ -478,7 +478,7 @@ class VanguardRadioModule : Module() {
           registrationType: String,
           sourceDevice: WifiP2pDevice
         ) {
-          if (!registrationType.startsWith(WIFI_SERVICE_TYPE)) return
+          if (!VanguardRadioDiscovery.matchesServiceType(registrationType)) return
           val address = sourceDevice.deviceAddress ?: return
           wifiPeers[address] = sourceDevice
           wifiServiceNames[address] = instanceName
@@ -552,7 +552,7 @@ class VanguardRadioModule : Module() {
   private fun emitWifiPeerIfVerified(address: String) {
     val name = wifiServiceNames[address] ?: return
     val txt = wifiServiceTxtRecords[address] ?: return
-    if (txt["protocol"] != "vanguard" || txt["version"] != "1" || txt["port"] != WIFI_PORT.toString()) return
+    if (!VanguardRadioDiscovery.matchesTxtRecord(txt)) return
     if (wifiPeers[address] == null) return
     if (wifiAdvertisedPeers.add(address)) emitPeerFound("wifi_direct", address, name)
   }
@@ -893,8 +893,8 @@ class VanguardRadioModule : Module() {
   companion object {
     private const val SERVICE_NAME = "Vanguard Secure Radio"
     private val SERVICE_UUID: UUID = UUID.fromString("a12f5c30-6f2d-4e9b-9f72-5d8f6b2a1c40")
-    private const val WIFI_PORT = 39_417
-    private const val WIFI_SERVICE_TYPE = "_vanguard._tcp"
+    private const val WIFI_PORT = VanguardRadioDiscovery.TCP_PORT
+    private const val WIFI_SERVICE_TYPE = VanguardRadioDiscovery.SERVICE_TYPE
     private const val MAX_PACKET_BYTES = 24 * 1024
     private const val APPROVAL_TIMEOUT_MS = 30_000L
     private const val MAX_PENDING_CONNECTIONS = 16
