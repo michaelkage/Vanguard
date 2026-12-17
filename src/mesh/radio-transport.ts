@@ -37,6 +37,8 @@ type Listener<T> = (value: T) => void;
  */
 export class AndroidRadioTransport implements NearbyTransport {
   private currentState: TransportState = "idle";
+  private advertisingActive = false;
+  private discoveryActive = false;
   private readonly peers = new Set<Listener<NearbyPeer>>();
   private readonly peerLost = new Set<Listener<string>>();
   private readonly requests = new Set<Listener<NearbyConnectionRequest>>();
@@ -80,7 +82,7 @@ export class AndroidRadioTransport implements NearbyTransport {
           }
           this.connectedPeers.delete(event.peerId);
           if (this.connectedPeers.size === 0 && this.currentState === "connected") {
-            this.currentState = "idle";
+            this.currentState = this.discoveryActive ? "discovering" : this.advertisingActive ? "advertising" : "idle";
           }
         }
       }),
@@ -101,9 +103,15 @@ export class AndroidRadioTransport implements NearbyTransport {
         this.errors.forEach(listener => listener({ code: event.code }));
       }),
       this.emitter.addListener("onTransportStateChanged", (event: { state: string }) => {
-        if (event.state === "stopped") this.currentState = this.connectedPeers.size > 0 ? "connected" : "idle";
-        else if (event.state === "discovering") this.currentState = "discovering";
-        else if (event.state === "advertising" || event.state === "listening" || event.state === "group_owner_listening") this.currentState = "advertising";
+        if (event.state === "stopped") {
+          this.currentState = this.connectedPeers.size > 0 ? "connected" : this.discoveryActive ? "discovering" : this.advertisingActive ? "advertising" : "idle";
+        } else if (event.state === "discovering") {
+          this.discoveryActive = true;
+          if (this.connectedPeers.size === 0) this.currentState = "discovering";
+        } else if (event.state === "advertising" || event.state === "listening" || event.state === "group_owner_listening") {
+          this.advertisingActive = true;
+          if (this.connectedPeers.size === 0) this.currentState = "advertising";
+        }
       })
     ];
   }
@@ -114,6 +122,14 @@ export class AndroidRadioTransport implements NearbyTransport {
     const failures: unknown[] = [];
     let started = 0;
     try {
+      await this.ensurePermissions("wifi_direct");
+      await this.native.startWifiDirectAdvertising(endpointName);
+      started += 1;
+    } catch (error) {
+      failures.push(error);
+      this.errors.forEach(listener => listener({ code: "wifi_direct_advertising_failed" }));
+    }
+    try {
       await this.ensurePermissions("bluetooth_advertise");
       const discoverable = await this.native.requestBluetoothDiscoverable(300);
       if (!discoverable) throw new Error("Bluetooth discoverability was not approved");
@@ -123,39 +139,35 @@ export class AndroidRadioTransport implements NearbyTransport {
       failures.push(error);
       this.errors.forEach(listener => listener({ code: "bluetooth_advertising_failed" }));
     }
-    try {
-      await this.ensurePermissions("wifi_direct");
-      await this.native.startWifiDirectAdvertising(endpointName);
-      started += 1;
-    } catch (error) {
-      failures.push(error);
-      this.errors.forEach(listener => listener({ code: "wifi_direct_advertising_failed" }));
-    }
     if (started === 0) throw new AggregateError(failures, "Neither Bluetooth nor Wi-Fi Direct advertising could be started");
-    this.currentState = "advertising";
+    this.advertisingActive = true;
+    this.currentState = this.connectedPeers.size > 0 ? "connected" : "advertising";
   }
 
   async startDiscovery(_serviceId: string): Promise<void> {
     const failures: unknown[] = [];
     let started = 0;
     try {
-      await this.ensurePermissions("bluetooth");
-      await this.native.startBluetoothDiscovery();
-      started += 1;
-    } catch (error) {
-      failures.push(error);
-    }
-    try {
       await this.ensurePermissions("wifi_direct");
       await this.native.startWifiDirectDiscovery();
       started += 1;
     } catch (error) {
       failures.push(error);
+      this.errors.forEach(listener => listener({ code: "wifi_direct_discovery_failed" }));
+    }
+    try {
+      await this.ensurePermissions("bluetooth");
+      await this.native.startBluetoothDiscovery();
+      started += 1;
+    } catch (error) {
+      failures.push(error);
+      this.errors.forEach(listener => listener({ code: "bluetooth_discovery_failed" }));
     }
     if (started === 0) {
       throw new AggregateError(failures, "Bluetooth and Wi-Fi Direct discovery could not be started");
     }
-    this.currentState = "discovering";
+    this.discoveryActive = true;
+    this.currentState = this.connectedPeers.size > 0 ? "connected" : "discovering";
   }
 
   async connect(deviceId: string): Promise<void> {
@@ -199,6 +211,8 @@ export class AndroidRadioTransport implements NearbyTransport {
     await this.native.stopAll();
     this.pendingRequests.clear();
     this.connectedPeers.clear();
+    this.advertisingActive = false;
+    this.discoveryActive = false;
     this.currentState = "idle";
   }
 
