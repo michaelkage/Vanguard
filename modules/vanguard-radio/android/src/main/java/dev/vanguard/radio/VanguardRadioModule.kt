@@ -1,0 +1,591 @@
+package dev.vanguard.radio
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothServerSocket
+import android.bluetooth.BluetoothSocket
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pInfo
+import android.net.wifi.p2p.WifiP2pManager
+import android.os.Build
+import android.util.Base64
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
+/**
+ * Native Android Bluetooth Classic (secure RFCOMM) and Wi-Fi Direct transports.
+ *
+ * These transports carry opaque Vanguard frames only. A socket is not an
+ * authenticated Vanguard peer; the app must run the signed peer handshake.
+ */
+class VanguardRadioModule : Module() {
+  private val io: ExecutorService = Executors.newCachedThreadPool()
+  private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+  private val connections = ConcurrentHashMap<String, RadioConnection>()
+  private val pending = ConcurrentHashMap<String, PendingConnection>()
+  private val bluetoothPeers = ConcurrentHashMap<String, BluetoothDevice>()
+  private val wifiPeers = ConcurrentHashMap<String, WifiP2pDevice>()
+  private val lock = Any()
+
+  private var bluetoothAdapter: BluetoothAdapter? = null
+  private var bluetoothServer: BluetoothServerSocket? = null
+  private var bluetoothDiscoveryReceiver: BroadcastReceiver? = null
+  private var wifiManager: WifiP2pManager? = null
+  private var wifiChannel: WifiP2pManager.Channel? = null
+  private var wifiReceiver: BroadcastReceiver? = null
+  private var wifiReceiverRegistered = false
+  private var wifiServer: ServerSocket? = null
+  private var closed = false
+
+  override fun definition() = ModuleDefinition {
+    Name("VanguardRadio")
+    Events(
+      "onPeerFound",
+      "onPeerLost",
+      "onConnectionRequest",
+      "onConnectionStateChanged",
+      "onBytesReceived",
+      "onTransportError",
+      "onTransportStateChanged"
+    )
+
+    AsyncFunction("getMissingPermissions") {
+      missingPermissions(requireContext())
+    }
+
+    AsyncFunction("startBluetoothDiscovery") {
+      withContext(Dispatchers.IO) { startBluetoothDiscovery() }
+    }
+
+    AsyncFunction("startBluetoothServer") {
+      withContext(Dispatchers.IO) { startBluetoothServer() }
+    }
+
+    AsyncFunction("connectBluetooth") { address: String ->
+      withContext(Dispatchers.IO) { connectBluetooth(address) }
+    }
+
+    AsyncFunction("stopBluetooth") {
+      withContext(Dispatchers.IO) { stopBluetooth() }
+    }
+
+    AsyncFunction("startWifiDirectDiscovery") {
+      withContext(Dispatchers.IO) { startWifiDirectDiscovery() }
+    }
+
+    AsyncFunction("connectWifiDirect") { deviceAddress: String ->
+      connectWifiDirect(deviceAddress)
+    }
+
+    AsyncFunction("stopWifiDirect") {
+      withContext(Dispatchers.IO) { stopWifiDirect() }
+    }
+
+    AsyncFunction("acceptConnection") { requestId: String ->
+      withContext(Dispatchers.IO) { acceptConnection(requestId) }
+    }
+
+    AsyncFunction("rejectConnection") { requestId: String ->
+      withContext(Dispatchers.IO) { rejectConnection(requestId) }
+    }
+
+    AsyncFunction("sendBytes") { peerId: String, payloadBase64Url: String ->
+      withContext(Dispatchers.IO) { sendBytes(peerId, payloadBase64Url) }
+    }
+
+    AsyncFunction("disconnect") { peerId: String ->
+      withContext(Dispatchers.IO) { disconnect(peerId) }
+    }
+
+    AsyncFunction("stopAll") {
+      withContext(Dispatchers.IO) {
+        stopBluetooth()
+        stopWifiDirect()
+        connections.keys.toList().forEach { disconnect(it) }
+        null
+      }
+    }
+
+    OnDestroy {
+      closed = true
+      stopBluetooth()
+      stopWifiDirect()
+      pending.keys.toList().forEach { rejectConnection(it) }
+      connections.keys.toList().forEach { disconnect(it) }
+      io.shutdownNow()
+      timer.shutdownNow()
+    }
+  }
+
+  private fun requireContext(): Context =
+    requireNotNull(appContext.reactContext) { "Vanguard Radio requires an active Android context" }
+      .applicationContext
+
+  private fun requirePermission(permission: String) {
+    check(requireContext().checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+      "Missing Android permission: $permission"
+    }
+  }
+
+  private fun requireBluetoothPermissions(scan: Boolean = false) {
+    if (Build.VERSION.SDK_INT >= 31) {
+      requirePermission(Manifest.permission.BLUETOOTH_CONNECT)
+      if (scan) requirePermission(Manifest.permission.BLUETOOTH_SCAN)
+    } else if (scan && Build.VERSION.SDK_INT >= 23) {
+      requirePermission(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+  }
+
+  private fun requireWifiPermissions() {
+    if (Build.VERSION.SDK_INT >= 33) {
+      requirePermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+    } else if (Build.VERSION.SDK_INT >= 23) {
+      requirePermission(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+  }
+
+  private fun adapter(): BluetoothAdapter {
+    requireBluetoothPermissions()
+    val manager = requireContext().getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+    val value = manager.adapter ?: error("Bluetooth is not supported on this device")
+    check(value.isEnabled) { "Bluetooth is disabled" }
+    bluetoothAdapter = value
+    return value
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun startBluetoothDiscovery() {
+    requireBluetoothPermissions(scan = true)
+    val value = adapter()
+    if (bluetoothDiscoveryReceiver == null) {
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          when (intent.action) {
+            BluetoothDevice.ACTION_FOUND -> {
+              val device = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+              } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+              } ?: return
+              val address = device.address ?: return
+              bluetoothPeers[address] = device
+              emitPeerFound("bluetooth", address, device.name ?: "Bluetooth device")
+            }
+            BluetoothAdapter.ACTION_DISCOVERY_FINISHED ->
+              sendEvent("onTransportStateChanged", mapOf("transport" to "bluetooth", "state" to "discovery_finished"))
+          }
+        }
+      }
+      val filter = IntentFilter().apply {
+        addAction(BluetoothDevice.ACTION_FOUND)
+        addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+      }
+      if (Build.VERSION.SDK_INT >= 33) requireContext().registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      else @Suppress("DEPRECATION") requireContext().registerReceiver(receiver, filter)
+      bluetoothDiscoveryReceiver = receiver
+    }
+    if (value.isDiscovering) value.cancelDiscovery()
+    check(value.startDiscovery()) { "Bluetooth discovery could not be started" }
+    sendEvent("onTransportStateChanged", mapOf("transport" to "bluetooth", "state" to "discovering"))
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun startBluetoothServer() {
+    requireBluetoothPermissions()
+    val value = adapter()
+    synchronized(lock) {
+      bluetoothServer?.close()
+      bluetoothServer = value.listenUsingRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID)
+    }
+    val server = bluetoothServer ?: error("Bluetooth RFCOMM server did not start")
+    io.execute {
+      while (!closed && bluetoothServer === server) {
+        try {
+          val socket = server.accept()
+          if (socket != null) holdIncoming("bluetooth", socket.remoteDevice.address, socket.remoteDevice.name ?: "Bluetooth device", socket)
+        } catch (error: IOException) {
+          if (bluetoothServer === server && !closed) emitError("bluetooth_accept_failed", error.message)
+          break
+        } catch (error: SecurityException) {
+          emitError("bluetooth_permission_revoked", error.message)
+          break
+        }
+      }
+    }
+    sendEvent("onTransportStateChanged", mapOf("transport" to "bluetooth", "state" to "listening"))
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun connectBluetooth(address: String) {
+    requireBluetoothPermissions()
+    require(address.matches(Regex("(?i)^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) { "Invalid Bluetooth device address" }
+    val value = adapter()
+    if (value.isDiscovering) value.cancelDiscovery()
+    val device = bluetoothPeers[address] ?: value.getRemoteDevice(address)
+    io.execute {
+      var socket: BluetoothSocket? = null
+      try {
+        socket = device.createRfcommSocketToServiceRecord(SERVICE_UUID)
+        socket.connect()
+        attachConnection("bluetooth", "bt:${device.address}", device.name ?: "Bluetooth device", socket)
+      } catch (error: Exception) {
+        try { socket?.close() } catch (_: Exception) {}
+        emitError("bluetooth_connect_failed", error.message)
+        sendEvent("onConnectionStateChanged", mapOf("transport" to "bluetooth", "peerId" to "bt:${device.address}", "state" to "failed"))
+      }
+    }
+    sendEvent("onConnectionStateChanged", mapOf("transport" to "bluetooth", "peerId" to "bt:$address", "state" to "connecting"))
+  }
+
+  private fun stopBluetooth() {
+    try { bluetoothAdapter?.cancelDiscovery() } catch (_: Exception) {}
+    try { bluetoothServer?.close() } catch (_: Exception) {}
+    bluetoothServer = null
+    bluetoothDiscoveryReceiver?.let {
+      try { requireContext().unregisterReceiver(it) } catch (_: Exception) {}
+    }
+    bluetoothDiscoveryReceiver = null
+    bluetoothPeers.clear()
+    sendEvent("onTransportStateChanged", mapOf("transport" to "bluetooth", "state" to "stopped"))
+  }
+
+  private fun wifi(): Pair<WifiP2pManager, WifiP2pManager.Channel> {
+    requireWifiPermissions()
+    val context = requireContext()
+    val manager = context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
+      ?: error("Wi-Fi Direct is not supported on this device")
+    if (wifiChannel == null) {
+      wifiManager = manager
+      wifiChannel = manager.initialize(context, context.mainLooper) {
+        emitError("wifi_direct_channel_disconnected", "Wi-Fi Direct channel was disconnected")
+      }
+    }
+    return manager to requireNotNull(wifiChannel)
+  }
+
+  private fun ensureWifiReceiver(manager: WifiP2pManager, channel: WifiP2pManager.Channel) {
+    if (wifiReceiverRegistered) return
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+          WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
+            val state = intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
+            sendEvent("onTransportStateChanged", mapOf(
+              "transport" to "wifi_direct",
+              "state" to if (state == WifiP2pManager.WIFI_P2P_STATE_ENABLED) "enabled" else "disabled"
+            ))
+          }
+          WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> {
+            manager.requestPeers(channel) { list ->
+              val present = HashSet<String>()
+              list.deviceList.forEach { device ->
+                val address = device.deviceAddress ?: return@forEach
+                present.add(address)
+                wifiPeers[address] = device
+                emitPeerFound("wifi_direct", address, device.deviceName ?: "Wi-Fi Direct device")
+              }
+              wifiPeers.keys.toList().filter { it !in present }.forEach { address ->
+                wifiPeers.remove(address)
+                sendEvent("onPeerLost", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$address"))
+              }
+            }
+          }
+          WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
+            manager.requestConnectionInfo(channel) { info -> handleWifiConnectionInfo(info) }
+          }
+        }
+      }
+    }
+    val filter = IntentFilter().apply {
+      addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
+      addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
+      addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+    }
+    if (Build.VERSION.SDK_INT >= 33) requireContext().registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    else @Suppress("DEPRECATION") requireContext().registerReceiver(receiver, filter)
+    wifiReceiver = receiver
+    wifiReceiverRegistered = true
+  }
+
+  private fun startWifiDirectDiscovery() {
+    val (manager, channel) = wifi()
+    ensureWifiReceiver(manager, channel)
+    manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
+      override fun onSuccess() {
+        sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "discovering"))
+      }
+      override fun onFailure(reason: Int) { emitError("wifi_direct_discovery_failed", "WifiP2pManager reason=$reason") }
+    })
+  }
+
+  private fun connectWifiDirect(deviceAddress: String) {
+    val (manager, channel) = wifi()
+    require(deviceAddress.matches(Regex("(?i)^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) { "Invalid Wi-Fi Direct device address" }
+    val peer = wifiPeers[deviceAddress] ?: error("Wi-Fi Direct peer is not in the current discovery results")
+    val config = WifiP2pConfig().apply { this.deviceAddress = peer.deviceAddress }
+    manager.connect(channel, config, object : WifiP2pManager.ActionListener {
+      override fun onSuccess() {
+        sendEvent("onConnectionStateChanged", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$deviceAddress", "state" to "connecting"))
+      }
+      override fun onFailure(reason: Int) { emitError("wifi_direct_connect_failed", "WifiP2pManager reason=$reason") }
+    })
+  }
+
+  private fun handleWifiConnectionInfo(info: WifiP2pInfo) {
+    if (!info.groupFormed) {
+      closeWifiServer()
+      connections.keys.filter { it.startsWith("p2p:") }.forEach { disconnect(it) }
+      sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "disconnected"))
+      return
+    }
+    if (info.isGroupOwner) {
+      startWifiGroupOwnerServer()
+    } else {
+      val owner = info.groupOwnerAddress ?: run {
+        emitError("wifi_direct_missing_group_owner", "Wi-Fi Direct group owner address is unavailable")
+        return
+      }
+      io.execute {
+        var socket: Socket? = null
+        try {
+          socket = Socket()
+          socket.connect(InetSocketAddress(owner, WIFI_PORT), 15_000)
+          attachConnection("wifi_direct", "p2p:${owner.hostAddress}", "Wi-Fi Direct group owner", socket)
+        } catch (error: Exception) {
+          try { socket?.close() } catch (_: Exception) {}
+          emitError("wifi_direct_socket_connect_failed", error.message)
+        }
+      }
+    }
+  }
+
+  private fun startWifiGroupOwnerServer() {
+    if (wifiServer?.isClosed == false) return
+    io.execute {
+      var server: ServerSocket? = null
+      try {
+        server = ServerSocket(WIFI_PORT)
+        wifiServer = server
+        sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "group_owner_listening"))
+        while (!closed && wifiServer === server && !server.isClosed) {
+          val socket = server.accept()
+          val host = socket.inetAddress?.hostAddress ?: "unknown"
+          holdIncoming("wifi_direct", host, "Wi-Fi Direct peer", socket)
+        }
+      } catch (error: Exception) {
+        if (!closed && wifiServer === server) emitError("wifi_direct_accept_failed", error.message)
+      } finally {
+        try { server?.close() } catch (_: Exception) {}
+      }
+    }
+  }
+
+  private fun closeWifiServer() {
+    try { wifiServer?.close() } catch (_: Exception) {}
+    wifiServer = null
+  }
+
+  private fun stopWifiDirect() {
+    closeWifiServer()
+    val manager = wifiManager
+    val channel = wifiChannel
+    if (manager != null && channel != null) {
+      try {
+        manager.stopPeerDiscovery(channel, null)
+        manager.removeGroup(channel, null)
+      } catch (_: Exception) {}
+    }
+    wifiReceiver?.let {
+      try { requireContext().unregisterReceiver(it) } catch (_: Exception) {}
+    }
+    wifiReceiver = null
+    wifiReceiverRegistered = false
+    wifiPeers.clear()
+    connections.keys.filter { it.startsWith("p2p:") }.forEach { disconnect(it) }
+    sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "stopped"))
+  }
+
+  private fun holdIncoming(transport: String, remoteAddress: String, name: String, socket: Any) {
+    val peerId = if (transport == "bluetooth") "bt:$remoteAddress" else "p2p:$remoteAddress"
+    val requestId = UUID.randomUUID().toString()
+    val item = PendingConnection(transport, peerId, name, socket)
+    pending[requestId] = item
+    sendEvent("onConnectionRequest", mapOf(
+      "requestId" to requestId,
+      "transport" to transport,
+      "peerId" to peerId,
+      "peerName" to name
+    ))
+    timer.schedule({
+      pending.remove(requestId)?.let {
+        closeSocket(it.socket)
+        sendEvent("onConnectionStateChanged", mapOf("transport" to it.transport, "peerId" to it.peerId, "state" to "approval_timeout"))
+      }
+    }, APPROVAL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+  }
+
+  private fun acceptConnection(requestId: String) {
+    val item = pending.remove(requestId) ?: error("No pending radio connection request")
+    attachConnection(item.transport, item.peerId, item.name, item.socket)
+  }
+
+  private fun rejectConnection(requestId: String) {
+    val item = pending.remove(requestId) ?: return
+    closeSocket(item.socket)
+    sendEvent("onConnectionStateChanged", mapOf("transport" to item.transport, "peerId" to item.peerId, "state" to "rejected"))
+  }
+
+  private fun attachConnection(transport: String, peerId: String, name: String, socket: Any) {
+    val connection = RadioConnection(transport, peerId, name, socket)
+    connections.put(peerId, connection)?.let { closeSocket(it.socket) }
+    sendEvent("onConnectionStateChanged", mapOf("transport" to transport, "peerId" to peerId, "peerName" to name, "state" to "connected"))
+    io.execute { readLoop(connection) }
+  }
+
+  private fun readLoop(connection: RadioConnection) {
+    try {
+      val input = when (val socket = connection.socket) {
+        is BluetoothSocket -> DataInputStream(BufferedInputStream(socket.inputStream))
+        is Socket -> DataInputStream(BufferedInputStream(socket.getInputStream()))
+        else -> error("Unsupported radio socket")
+      }
+      while (!closed && connections[connection.peerId] === connection) {
+        val length = try { input.readInt() } catch (_: EOFException) { break }
+        if (length !in 1..MAX_PACKET_BYTES) throw IOException("Invalid Vanguard radio frame length: $length")
+        val payload = ByteArray(length)
+        input.readFully(payload)
+        sendEvent("onBytesReceived", mapOf(
+          "transport" to connection.transport,
+          "peerId" to connection.peerId,
+          "payloadBase64Url" to encodeUrl(payload),
+          "byteLength" to payload.size
+        ))
+        payload.fill(0)
+      }
+    } catch (error: Exception) {
+      if (!closed) emitError("radio_read_failed", error.message)
+    } finally {
+      if (connections[connection.peerId] === connection) disconnect(connection.peerId)
+    }
+  }
+
+  private fun sendBytes(peerId: String, encoded: String): Map<String, Any> {
+    val connection = connections[peerId] ?: error("Radio peer is not connected")
+    val bytes = decodeUrl(encoded)
+    require(bytes.isNotEmpty() && bytes.size <= MAX_PACKET_BYTES) { "Payload must be between 1 and $MAX_PACKET_BYTES bytes" }
+    synchronized(connection.writeLock) {
+      val output = when (val socket = connection.socket) {
+        is BluetoothSocket -> DataOutputStream(BufferedOutputStream(socket.outputStream))
+        is Socket -> DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+        else -> error("Unsupported radio socket")
+      }
+      output.writeInt(bytes.size)
+      output.write(bytes)
+      output.flush()
+    }
+    bytes.fill(0)
+    return mapOf("queued" to true, "byteLength" to bytes.size)
+  }
+
+  private fun disconnect(peerId: String) {
+    val connection = connections.remove(peerId)
+    if (connection != null) {
+      closeSocket(connection.socket)
+      sendEvent("onConnectionStateChanged", mapOf("transport" to connection.transport, "peerId" to peerId, "state" to "disconnected"))
+    }
+  }
+
+  private fun closeSocket(socket: Any) {
+    try {
+      when (socket) {
+        is BluetoothSocket -> socket.close()
+        is Socket -> socket.close()
+      }
+    } catch (_: Exception) {}
+  }
+
+  private fun missingPermissions(context: Context): List<String> {
+    val required = buildList {
+      if (Build.VERSION.SDK_INT >= 31) {
+        add(Manifest.permission.BLUETOOTH_SCAN)
+        add(Manifest.permission.BLUETOOTH_CONNECT)
+        add(Manifest.permission.BLUETOOTH_ADVERTISE)
+      } else if (Build.VERSION.SDK_INT >= 23) {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+      }
+      if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+      else if (Build.VERSION.SDK_INT >= 23) add(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+    return required.distinct().filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+  }
+
+  private fun emitPeerFound(transport: String, address: String, name: String) {
+    val prefix = if (transport == "bluetooth") "bt:" else "p2p:"
+    sendEvent("onPeerFound", mapOf("transport" to transport, "peerId" to "$prefix$address", "deviceAddress" to address, "name" to name))
+  }
+
+  private fun emitError(code: String, message: String?) {
+    sendEvent("onTransportError", mapOf("code" to code, "message" to (message ?: code)))
+  }
+
+  private fun encodeUrl(bytes: ByteArray): String =
+    Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+
+  private fun decodeUrl(value: String): ByteArray {
+    require(value.isNotEmpty() && value.matches(Regex("^[A-Za-z0-9_-]+$"))) { "Invalid base64url payload" }
+    val bytes = Base64.decode(value, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    require(encodeUrl(bytes) == value) { "Non-canonical base64url payload" }
+    return bytes
+  }
+
+  private data class PendingConnection(
+    val transport: String,
+    val peerId: String,
+    val name: String,
+    val socket: Any
+  )
+
+  private class RadioConnection(
+    val transport: String,
+    val peerId: String,
+    val name: String,
+    val socket: Any
+  ) {
+    val writeLock = Any()
+  }
+
+  companion object {
+    private const val SERVICE_NAME = "Vanguard Secure Radio"
+    private val SERVICE_UUID: UUID = UUID.fromString("a12f5c30-6f2d-4e9b-9f72-5d8f6b2a1c40")
+    private const val WIFI_PORT = 39_417
+    private const val MAX_PACKET_BYTES = 24 * 1024
+    private const val APPROVAL_TIMEOUT_MS = 30_000L
+  }
+}
