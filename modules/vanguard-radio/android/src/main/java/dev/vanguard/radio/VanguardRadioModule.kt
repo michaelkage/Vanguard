@@ -77,8 +77,8 @@ class VanguardRadioModule : Module() {
       "onTransportStateChanged"
     )
 
-    AsyncFunction("getMissingPermissions") {
-      missingPermissions(requireContext())
+    AsyncFunction("getMissingPermissions") { transport: String? ->
+      missingPermissions(requireContext(), transport ?: "all")
     }
 
     AsyncFunction("startBluetoothDiscovery") Coroutine {
@@ -95,7 +95,7 @@ class VanguardRadioModule : Module() {
       val activity = appContext.currentActivity ?: error("An active Activity is required to request Bluetooth discoverability")
       val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
         .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, durationSeconds)
-      activity.startActivity(intent)
+      activity.runOnUiThread { activity.startActivity(intent) }
       null
     }
 
@@ -219,7 +219,7 @@ class VanguardRadioModule : Module() {
         addAction(BluetoothDevice.ACTION_FOUND)
         addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
       }
-      if (Build.VERSION.SDK_INT >= 33) requireContext().registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      if (Build.VERSION.SDK_INT >= 33) requireContext().registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
       else @Suppress("DEPRECATION") requireContext().registerReceiver(receiver, filter)
       bluetoothDiscoveryReceiver = receiver
     }
@@ -286,6 +286,7 @@ class VanguardRadioModule : Module() {
     }
     bluetoothDiscoveryReceiver = null
     bluetoothPeers.clear()
+    connections.values.filter { it.transport == "bluetooth" }.map { it.peerId }.forEach(::disconnect)
     sendEvent("onTransportStateChanged", mapOf("transport" to "bluetooth", "state" to "stopped"))
   }
 
@@ -491,7 +492,21 @@ class VanguardRadioModule : Module() {
     val peerId = if (transport == "bluetooth") "bt:$remoteAddress" else "p2p:$remoteAddress"
     val requestId = UUID.randomUUID().toString()
     val item = PendingConnection(transport, peerId, name, socket)
-    pending[requestId] = item
+    val admitted = synchronized(lock) {
+      if (closed || pending.size >= MAX_PENDING_CONNECTIONS ||
+        (connections.size >= MAX_ACTIVE_CONNECTIONS && !connections.containsKey(peerId)) ||
+        pending.values.any { it.peerId == peerId } || connections.containsKey(peerId)) {
+        false
+      } else {
+        pending[requestId] = item
+        true
+      }
+    }
+    if (!admitted) {
+      closeSocket(socket)
+      emitError("radio_connection_capacity", "Incoming radio connection rejected by local capacity or duplicate-peer policy")
+      return
+    }
     sendEvent("onConnectionRequest", mapOf(
       "requestId" to requestId,
       "transport" to transport,
@@ -519,7 +534,19 @@ class VanguardRadioModule : Module() {
 
   private fun attachConnection(transport: String, peerId: String, name: String, socket: Any) {
     val connection = RadioConnection(transport, peerId, name, socket)
-    connections.put(peerId, connection)?.let { closeSocket(it.socket) }
+    val admitted = synchronized(lock) {
+      if (closed || (connections.size >= MAX_ACTIVE_CONNECTIONS && !connections.containsKey(peerId))) {
+        false
+      } else {
+        connections.put(peerId, connection)?.let { closeSocket(it.socket) }
+        true
+      }
+    }
+    if (!admitted) {
+      closeSocket(socket)
+      emitError("radio_connection_capacity", "Radio connection rejected by local active-connection limit")
+      return
+    }
     sendEvent("onConnectionStateChanged", mapOf("transport" to transport, "peerId" to peerId, "peerName" to name, "state" to "connected"))
     io.execute { readLoop(connection) }
   }
@@ -587,17 +614,22 @@ class VanguardRadioModule : Module() {
     } catch (_: Exception) {}
   }
 
-  private fun missingPermissions(context: Context): List<String> {
+  private fun missingPermissions(context: Context, transport: String): List<String> {
+    require(transport in setOf("all", "bluetooth", "wifi_direct")) { "Unknown radio permission scope" }
     val required = buildList {
-      if (Build.VERSION.SDK_INT >= 31) {
-        add(Manifest.permission.BLUETOOTH_SCAN)
-        add(Manifest.permission.BLUETOOTH_CONNECT)
-        add(Manifest.permission.BLUETOOTH_ADVERTISE)
-      } else if (Build.VERSION.SDK_INT >= 23) {
-        add(Manifest.permission.ACCESS_FINE_LOCATION)
+      if (transport == "all" || transport == "bluetooth") {
+        if (Build.VERSION.SDK_INT >= 31) {
+          add(Manifest.permission.BLUETOOTH_SCAN)
+          add(Manifest.permission.BLUETOOTH_CONNECT)
+          add(Manifest.permission.BLUETOOTH_ADVERTISE)
+        } else if (Build.VERSION.SDK_INT >= 23) {
+          add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
       }
-      if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
-      else if (Build.VERSION.SDK_INT >= 23) add(Manifest.permission.ACCESS_FINE_LOCATION)
+      if (transport == "all" || transport == "wifi_direct") {
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        else if (Build.VERSION.SDK_INT >= 23) add(Manifest.permission.ACCESS_FINE_LOCATION)
+      }
     }
     return required.distinct().filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
   }
@@ -649,5 +681,7 @@ class VanguardRadioModule : Module() {
     private const val WIFI_PORT = 39_417
     private const val MAX_PACKET_BYTES = 24 * 1024
     private const val APPROVAL_TIMEOUT_MS = 30_000L
+    private const val MAX_PENDING_CONNECTIONS = 16
+    private const val MAX_ACTIVE_CONNECTIONS = 32
   }
 }
