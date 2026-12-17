@@ -1,6 +1,6 @@
 # Authenticated peer-session reference v2
 
-Status: shared Kotlin protocol core, native Android handshake manager, native durable replay guard, persisted rollback-detecting clock, and typed Expo API are implemented. Nearby connection lifecycle integration and physical-device validation remain incomplete.
+Status: shared Kotlin protocol core, native Android handshake manager, native durable replay guard, persisted rollback-detecting clock, typed Expo API, and raw Android Bluetooth Classic/Wi-Fi Direct transports are implemented. The radio transports are not yet wired to the handshake manager; physical-device validation remains incomplete.
 
 Ed25519 authenticates the handshake transcript. Fresh X25519 ephemeral key pairs derive session traffic keys. The Ed25519 signing key is never used for key agreement. A valid signature proves control of a key, not campus enrollment.
 
@@ -59,7 +59,7 @@ Encrypted packets contain a 1-byte version, 8-byte sequence, and AES-GCM ciphert
 
 Before application traffic is enabled, peers complete a three-message transcript-bound HMAC-SHA-256 key-confirmation exchange: initiator proof, responder proof, and initiator acknowledgement. The protocol session rejects encryption/decryption before local confirmation. Invalid confirmation closes the session.
 
-The native manager adds a transport-delivery gate: the initiator manager does not expose an active session until the Nearby transport reports successful delivery of the final acknowledgement and the app calls `markConfirmationSent`. The responder manager becomes active only after verifying that acknowledgement. The eventual Nearby integration must wire this call exclusively to the native payload-success callback.
+The native manager adds a transport-delivery gate: the initiator manager does not expose an active session until the Nearby transport reports successful delivery of the final acknowledgement and the app calls `markConfirmationSent`. The responder manager becomes active only after verifying that acknowledgement. The eventual transport integration must wire this call exclusively to a verified transport-delivery acknowledgement. A local RFCOMM/TCP write or stream flush is not proof of remote receipt.
 
 Secret arrays are cleared best-effort after use and on session close. Provider-owned copies may remain until garbage collection; this is not hardware-isolated secret storage.
 
@@ -99,10 +99,10 @@ The manager enforces state-specific calls, 30-second pending deadlines, bounded 
 
 ## Not implemented or not yet validated
 
-- Android Nearby connection lifecycle integration, payload-success wiring, disconnect cleanup, and authenticated-session binding.
+- Android Nearby, Bluetooth Classic, and Wi-Fi Direct connection lifecycle integration, authenticated-session binding, and verified final-confirmation delivery semantics. The raw Bluetooth/Wi-Fi Direct transports are documented in [RADIO_TRANSPORTS.md](RADIO_TRANSPORTS.md).
 - Android provider/device compatibility validation on API 23 and current physical Android devices.
 - Two-physical-device handshake, key confirmation, packet exchange, reconnect, and disconnect tests.
 - Rekey policy, message storage, receipts, direct-message UI, or iOS crypto/transport adapter.
 - Server-side enrollment, registry issuance, key rotation/revocation, and snapshot distribution.
 
-Until Nearby integration and physical-device tests pass, the running app relies only on Google Play services Nearby link encryption. Do not claim Vanguard currently provides end-to-end encrypted peer messaging.
+Until the authenticated session manager is integrated with each transport and physical-device tests pass, do not claim Vanguard provides end-to-end encrypted peer messaging. Bluetooth secure RFCOMM pairing is link security only; the Wi-Fi Direct TCP socket is not encrypted by the transport module. The new radio adapter must not carry sensitive application traffic yet.
