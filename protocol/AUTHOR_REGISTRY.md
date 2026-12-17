@@ -111,6 +111,8 @@ Native Android progress:
 - The native policy is composed into `NativePeerHandshakeManager`; JavaScript cannot supply an author-trust boolean.
 - Native registry state is excluded from ordinary backup, but a privileged attacker restoring app data and Keystore state together may roll it back. The native persistent epoch clock detects rollback relative to the greatest observed system time across ordinary restarts/reboots; it is not a trusted UTC source or hardware-backed time anchor.
 
+- Android instrumentation coverage is being expanded for the native verifier. The current test suite exercises valid signatures and active/suspended/unknown author decisions, tampered content, campus mismatch, expiry/staleness/future issuance, a different signing key, non-canonical JSON, and duplicate author entries. These tests run in the Android emulator workflow; their presence does not imply a passing emulator result.
+
 Not yet implemented:
 
 - Authenticated enrollment challenge and proof-of-possession endpoint.
