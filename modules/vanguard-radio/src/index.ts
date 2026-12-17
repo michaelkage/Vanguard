@@ -34,7 +34,7 @@ interface NativeRadioModule {
   getMissingPermissions(transport?: RadioTransport | "all"): Promise<string[]>;
   startBluetoothDiscovery(): Promise<void>;
   startBluetoothServer(): Promise<void>;
-  requestBluetoothDiscoverable(durationSeconds: number): Promise<void>;
+  requestBluetoothDiscoverable(durationSeconds: number): Promise<boolean>;
   connectBluetooth(address: string): Promise<void>;
   stopBluetooth(): Promise<void>;
   startWifiDirectDiscovery(): Promise<void>;
