@@ -24,12 +24,15 @@ import javax.crypto.spec.GCMParameterSpec
  * UTC correctness or defend against privileged restoration of app data and
  * Keystore state together.
  */
-internal class NativePersistentEpochClock(context: Context) {
+internal class NativePersistentEpochClock(
+  context: Context,
+  private val wallClockEpochMillis: () -> Long = System::currentTimeMillis
+) {
   private val lock = Any()
   private val file = AtomicFile(File(context.noBackupFilesDir, FILE_NAME))
 
   fun nowEpochMillis(): Long = synchronized(lock) {
-    val observed = System.currentTimeMillis()
+    val observed = wallClockEpochMillis()
     require(observed in 0..MAX_SAFE_INTEGER) { "System clock is outside the safe epoch range" }
     val previous = readLastObserved()
     require(previous == null || observed >= previous) {
