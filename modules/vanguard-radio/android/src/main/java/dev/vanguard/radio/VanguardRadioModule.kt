@@ -62,6 +62,7 @@ class VanguardRadioModule : Module() {
   private var wifiReceiver: BroadcastReceiver? = null
   private var wifiReceiverRegistered = false
   private var wifiServer: ServerSocket? = null
+  private var requestedWifiPeerId: String? = null
   private var closed = false
 
   override fun definition() = ModuleDefinition {
@@ -352,11 +353,15 @@ class VanguardRadioModule : Module() {
     require(deviceAddress.matches(Regex("(?i)^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) { "Invalid Wi-Fi Direct device address" }
     val peer = wifiPeers[deviceAddress] ?: error("Wi-Fi Direct peer is not in the current discovery results")
     val config = WifiP2pConfig().apply { this.deviceAddress = peer.deviceAddress }
+    requestedWifiPeerId = "p2p:$deviceAddress"
     manager.connect(channel, config, object : WifiP2pManager.ActionListener {
       override fun onSuccess() {
         sendEvent("onConnectionStateChanged", mapOf("transport" to "wifi_direct", "peerId" to "p2p:$deviceAddress", "state" to "connecting"))
       }
-      override fun onFailure(reason: Int) { emitError("wifi_direct_connect_failed", "WifiP2pManager reason=$reason") }
+      override fun onFailure(reason: Int) {
+        requestedWifiPeerId = null
+        emitError("wifi_direct_connect_failed", "WifiP2pManager reason=$reason")
+      }
     })
   }
 
@@ -383,7 +388,9 @@ class VanguardRadioModule : Module() {
             if (closed) return@execute
             socket = Socket()
             socket.connect(InetSocketAddress(owner, WIFI_PORT), 2_000)
-            attachConnection("wifi_direct", "p2p:${owner.hostAddress}", "Wi-Fi Direct group owner", socket)
+            val peerId = requestedWifiPeerId ?: "p2p:${owner.hostAddress}"
+          attachConnection("wifi_direct", peerId, "Wi-Fi Direct group owner", socket)
+          requestedWifiPeerId = null
             return@execute
           } catch (error: Exception) {
             lastError = error
@@ -438,6 +445,8 @@ class VanguardRadioModule : Module() {
     wifiReceiver = null
     wifiReceiverRegistered = false
     wifiPeers.clear()
+    requestedWifiPeerId = null
+    pending.entries.filter { it.value.transport == "wifi_direct" }.forEach { rejectConnection(it.key) }
     connections.keys.filter { it.startsWith("p2p:") }.forEach { disconnect(it) }
     sendEvent("onTransportStateChanged", mapOf("transport" to "wifi_direct", "state" to "stopped"))
   }
