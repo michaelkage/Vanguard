@@ -95,12 +95,12 @@ class VanguardRadioModule : Module() {
       missingPermissions(requireContext(), transport ?: "all")
     }
 
-    AsyncFunction("startBluetoothDiscovery") Coroutine {
-      withContext(Dispatchers.IO) { startBluetoothDiscovery() }
+    AsyncFunction("startBluetoothDiscovery") {
+      startBluetoothDiscovery()
     }
 
-    AsyncFunction("startBluetoothServer") Coroutine {
-      withContext(Dispatchers.IO) { startBluetoothServer() }
+    AsyncFunction("startBluetoothServer") {
+      startBluetoothServer()
     }
 
     AsyncFunction("requestBluetoothDiscoverable") { durationSeconds: Int, promise: Promise ->
@@ -140,8 +140,8 @@ class VanguardRadioModule : Module() {
       withContext(Dispatchers.IO) { connectBluetooth(address) }
     }
 
-    AsyncFunction("stopBluetooth") Coroutine {
-      withContext(Dispatchers.IO) { stopBluetooth() }
+    AsyncFunction("stopBluetooth") {
+      stopBluetooth()
     }
 
     AsyncFunction("startWifiDirectAdvertising") { endpointName: String, promise: Promise ->
@@ -164,8 +164,8 @@ class VanguardRadioModule : Module() {
       connectWifiDirect(deviceAddress)
     }
 
-    AsyncFunction("stopWifiDirect") Coroutine {
-      withContext(Dispatchers.IO) { stopWifiDirect() }
+    AsyncFunction("stopWifiDirect") {
+      stopWifiDirect()
     }
 
     AsyncFunction("acceptConnection") Coroutine { requestId: String ->
@@ -184,13 +184,11 @@ class VanguardRadioModule : Module() {
       withContext(Dispatchers.IO) { disconnect(peerId) }
     }
 
-    AsyncFunction("stopAll") Coroutine {
-      withContext(Dispatchers.IO) {
-        stopBluetooth()
-        stopWifiDirect()
-        connections.keys.toList().forEach { disconnect(it) }
-        null
-      }
+    AsyncFunction("stopAll") {
+      stopBluetooth()
+      stopWifiDirect()
+      connections.keys.toList().forEach { disconnect(it) }
+      null
     }
 
     OnDestroy {
