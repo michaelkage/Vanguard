@@ -153,9 +153,9 @@ fn validate_unsigned(event: &UnsignedEvent<'_>) -> Result<(), ProtocolError> {
         })
         || event.author_public_key.is_empty()
         || event.created_at_epoch_ms > MAX_SAFE_INTEGER
-        || event.expires_at_epoch_ms.is_some_and(|expiry| {
-            expiry <= event.created_at_epoch_ms || expiry > MAX_SAFE_INTEGER
-        })
+        || event
+            .expires_at_epoch_ms
+            .is_some_and(|expiry| expiry <= event.created_at_epoch_ms || expiry > MAX_SAFE_INTEGER)
     {
         return Err(ProtocolError::InvalidField);
     }
