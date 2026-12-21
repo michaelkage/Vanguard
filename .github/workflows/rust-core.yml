@@ -35,3 +35,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Compile release benchmark
         run: cargo bench -p vanguard-protocol --no-run
+      - name: Upload generated Cargo.lock
+        if: always() && hashFiles('Cargo.lock') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error
