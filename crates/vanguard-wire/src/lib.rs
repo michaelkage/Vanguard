@@ -45,8 +45,7 @@ pub fn decode_frame_prefix(input: &[u8]) -> Result<FrameView<'_>, FrameError> {
     let header = input
         .get(..FRAME_HEADER_BYTES)
         .ok_or(FrameError::IncompleteHeader)?;
-    let payload_len =
-        u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+    let payload_len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
     validate_frame_length(payload_len)?;
 
     let consumed = FRAME_HEADER_BYTES + payload_len;
