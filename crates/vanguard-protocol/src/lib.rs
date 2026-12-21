@@ -1,14 +1,14 @@
 //! Vanguard protocol v1 event encoding, identifiers, and Ed25519 operations.
 //!
-//! The signed wire format is intentionally compatible with the existing TypeScript
-//! and Kotlin implementations. Payload JSON is supplied by the canonicalization
-//! boundary and this crate signs its exact UTF-8 bytes; it validates object shape
-//! and bounds without silently rewriting signed input.
+//! The signed wire format is compatible with the existing TypeScript and Kotlin
+//! implementations. Payload JSON is canonicalized using ECMAScript-compatible
+//! ordering and number formatting before it enters the signed message.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -162,13 +162,83 @@ fn validate_unsigned(event: &UnsignedEvent<'_>) -> Result<(), ProtocolError> {
     validate_payload(event.payload_canonical_json)
 }
 
+/// Canonicalizes a JSON object using the same data-model rules as Vanguard's
+/// TypeScript canonicalizeJson(): UTF-16 key ordering and ECMAScript Number
+/// serialization. The root must be an object and nesting is capped at 64.
+pub fn canonicalize_payload_json(payload: &str) -> Result<String, ProtocolError> {
+    if payload.len() > MAX_PAYLOAD_BYTES {
+        return Err(ProtocolError::PayloadTooLarge);
+    }
+    let value: Value =
+        serde_json::from_str(payload).map_err(|_| ProtocolError::InvalidPayload)?;
+    if !value.is_object() {
+        return Err(ProtocolError::InvalidPayload);
+    }
+    canonicalize_json_value(&value, 0)
+}
+
+fn canonicalize_json_value(value: &Value, depth: usize) -> Result<String, ProtocolError> {
+    if depth > 64 {
+        return Err(ProtocolError::InvalidPayload);
+    }
+
+    match value {
+        Value::Null => Ok("null".to_owned()),
+        Value::Bool(value) => Ok(if *value { "true" } else { "false" }.to_owned()),
+        Value::Number(value) => {
+            let number = value.as_f64().ok_or(ProtocolError::InvalidPayload)?;
+            if !number.is_finite() {
+                return Err(ProtocolError::InvalidPayload);
+            }
+            if number == 0.0 {
+                return Ok("0".to_owned());
+            }
+            let mut buffer = ryu_js::Buffer::new();
+            Ok(buffer.format(number).to_owned())
+        }
+        Value::String(value) => {
+            serde_json::to_string(value).map_err(|_| ProtocolError::Serialization)
+        }
+        Value::Array(values) => {
+            let mut output = String::from("[");
+            for (index, value) in values.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                output.push_str(&canonicalize_json_value(value, depth + 1)?);
+            }
+            output.push(']');
+            Ok(output)
+        }
+        Value::Object(values) => {
+            let mut entries: Vec<_> = values.iter().collect();
+            entries.sort_by(|(left, _), (right, _)| {
+                left.encode_utf16().cmp(right.encode_utf16())
+            });
+
+            let mut output = String::from("{");
+            for (index, (key, value)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                output.push_str(
+                    &serde_json::to_string(key).map_err(|_| ProtocolError::Serialization)?,
+                );
+                output.push(':');
+                output.push_str(&canonicalize_json_value(value, depth + 1)?);
+            }
+            output.push('}');
+            Ok(output)
+        }
+    }
+}
+
 fn validate_payload(payload: &str) -> Result<(), ProtocolError> {
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(ProtocolError::PayloadTooLarge);
     }
-    let value: serde_json::Value =
-        serde_json::from_str(payload).map_err(|_| ProtocolError::InvalidPayload)?;
-    if !value.is_object() {
+    let canonical = canonicalize_payload_json(payload)?;
+    if canonical != payload {
         return Err(ProtocolError::InvalidPayload);
     }
     Ok(())
@@ -329,6 +399,50 @@ mod tests {
         assert_eq!(
             verify_event(&event, Some(1_800_000_060_000)),
             Err(ProtocolError::ExpiredEvent)
+        );
+    }
+
+    #[test]
+    fn canonicalizes_object_keys_using_javascript_utf16_order() {
+        let input = "{\"\\uE000\":1,\"\\uD800\\uDC00\":2}";
+        assert_eq!(
+            canonicalize_payload_json(input).unwrap(),
+            "{\"𐀀\":2,\"\":1}"
+        );
+    }
+
+    #[test]
+    fn canonicalizes_numbers_like_json_stringify() {
+        let input = r#"{"a":1.0,"b":-0,"c":1e-6,"d":1e-7,"e":1e21}"#;
+        assert_eq!(
+            canonicalize_payload_json(input).unwrap(),
+            r#"{"a":1,"b":0,"c":0.000001,"d":1e-7,"e":1e+21}"#
+        );
+    }
+
+    #[test]
+    fn canonicalizes_nested_values_and_json_string_escapes() {
+        let input = r#"{"z":[true,null,"line\nquote\""],"a":{"n":2}}"#;
+        assert_eq!(
+            canonicalize_payload_json(input).unwrap(),
+            r#"{"a":{"n":2},"z":[true,null,"line\nquote\""]}"#
+        );
+    }
+
+    #[test]
+    fn rejects_noncanonical_payload_whitespace_and_key_order() {
+        assert_eq!(
+            validate_payload(r#"{ "b":2,"a":1 }"#),
+            Err(ProtocolError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn rejects_payload_nesting_over_64_levels() {
+        let input = format!("{{\"x\":{}}}", "[".repeat(65) + &"0".to_owned() + &"]".repeat(65));
+        assert_eq!(
+            canonicalize_payload_json(&input),
+            Err(ProtocolError::InvalidPayload)
         );
     }
 
