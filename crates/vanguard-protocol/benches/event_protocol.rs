@@ -1,17 +1,17 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use ed25519_dalek::{Signer, SigningKey};
-use vanguard_protocol::{
-    canonical_unsigned_event, event_id, verify_event, EventEnvelope, UnsignedEvent,
-    PROTOCOL_VERSION,
-};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use ed25519_dalek::SigningKey;
+use vanguard_protocol::{
+    canonical_unsigned_event, event_id, sign_event, verify_event, UnsignedEvent,
+    PROTOCOL_VERSION,
+};
 
 const SPKI_PREFIX: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
 ];
 
-fn fixture() -> (SigningKey, EventEnvelope) {
+fn fixture() -> (SigningKey, vanguard_protocol::EventEnvelope) {
     let key = SigningKey::from_bytes(&[11_u8; 32]);
     let mut spki = SPKI_PREFIX.to_vec();
     spki.extend_from_slice(key.verifying_key().as_bytes());
@@ -25,17 +25,14 @@ fn fixture() -> (SigningKey, EventEnvelope) {
         payload_canonical_json: r#"{"body":"benchmark payload","sequence":42}"#,
     };
     let message = canonical_unsigned_event(&unsigned).expect("valid fixture");
-    let signature = key.sign(message.as_bytes());
-    let event = EventEnvelope {
-        version: PROTOCOL_VERSION,
-        id: event_id(message.as_bytes()),
-        event_type: unsigned.event_type.to_owned(),
-        author_public_key: author,
-        created_at_epoch_ms: unsigned.created_at_epoch_ms,
-        expires_at_epoch_ms: None,
-        payload_canonical_json: unsigned.payload_canonical_json.to_owned(),
-        signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
-    };
+    let event = sign_event(
+        &key,
+        "message.created",
+        1_800_000_000_000,
+        None,
+        unsigned.payload_canonical_json,
+    )
+    .expect("sign fixture");
     (key, event)
 }
 
