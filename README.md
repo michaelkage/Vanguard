@@ -24,6 +24,8 @@ Validate the manual locally with `node --test scripts/site.node.mjs`.
 ## Repository structure
 
 - `src/protocol` — TypeScript transport-envelope validation and relay policy. Kotlin remains the protocol v1 reference until cross-language vectors prove parity.
+- `crates/vanguard-protocol` — Rust protocol-v1 event encoding, canonical payload JSON, event IDs and Ed25519 verification; not yet wired into the app.
+- `crates/vanguard-wire` — Rust bounded radio frame codec with borrowed prefix decoding and stream helpers; not yet wired into the native radio adapter.
 - `src/storage` — SQLCipher database bootstrap, verified-event/outbox repository, and monotonic campus registry snapshot cache.
 - `src/mesh` — Android transport adapter, lifecycle-managed advertising/discovery and explicit connection approval, bounded relay-packet framing, native Ed25519 verification adapter, and fail-closed verified ingress.
 - `src/identity` — native signing composition and fail-closed verification of pinned-server-signed campus author registry snapshots.
