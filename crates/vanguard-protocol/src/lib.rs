@@ -464,10 +464,7 @@ mod tests {
 
     #[test]
     fn rejects_payload_nesting_over_64_levels() {
-        let input = format!(
-            "{{\"x\":{}}}",
-            format!("{}0{}", "[".repeat(65), "]".repeat(65))
-        );
+        let input = format!("{{\"x\":{}0{}}}", "[".repeat(65), "]".repeat(65));
         assert_eq!(
             canonicalize_payload_json(&input),
             Err(ProtocolError::InvalidPayload)
