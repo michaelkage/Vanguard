@@ -350,6 +350,31 @@ mod tests {
     }
 
     #[test]
+    fn matches_the_shared_v1_cross_language_vector() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../protocol/test-vectors/v1-basic-message.json"
+        ))
+        .unwrap();
+        let event_type = fixture["type"].as_str().unwrap();
+        let author = fixture["authorPublicKey"].as_str().unwrap();
+        let payload = fixture["payloadCanonicalJson"].as_str().unwrap();
+        let unsigned = UnsignedEvent {
+            version: fixture["version"].as_u64().unwrap() as u8,
+            event_type,
+            author_public_key: author,
+            created_at_epoch_ms: fixture["createdAtEpochMs"].as_u64().unwrap(),
+            expires_at_epoch_ms: None,
+            payload_canonical_json: payload,
+        };
+        let canonical = canonical_unsigned_event(&unsigned).unwrap();
+        assert_eq!(canonical, fixture["unsignedCanonicalJson"].as_str().unwrap());
+        assert_eq!(
+            event_id(canonical.as_bytes()),
+            fixture["eventId"].as_str().unwrap()
+        );
+    }
+
+    #[test]
     fn canonical_message_matches_existing_protocol_v1_field_order() {
         let event = fixture();
         let encoded = canonical_unsigned_event(&UnsignedEvent {
@@ -438,7 +463,7 @@ mod tests {
     fn rejects_payload_nesting_over_64_levels() {
         let input = format!(
             "{{\"x\":{}}}",
-            "[".repeat(65) + &"0".to_owned() + &"]".repeat(65)
+            format!("{}0{}", "[".repeat(65), "]".repeat(65))
         );
         assert_eq!(
             canonicalize_payload_json(&input),
