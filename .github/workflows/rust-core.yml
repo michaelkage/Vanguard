@@ -38,8 +38,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Compile release benchmark
         run: cargo bench --workspace --no-run --locked
-      - name: Run Criterion smoke benchmarks
-        run: cargo bench --workspace --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
+      - name: Run protocol Criterion smoke benchmarks
+        run: cargo bench -p vanguard-protocol --bench event_protocol --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
+      - name: Run wire Criterion smoke benchmarks
+        run: cargo bench -p vanguard-wire --bench frame_codec --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
       - name: Commit resolved Cargo.lock
         if: success()
         run: |
