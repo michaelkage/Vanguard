@@ -169,8 +169,7 @@ pub fn canonicalize_payload_json(payload: &str) -> Result<String, ProtocolError>
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(ProtocolError::PayloadTooLarge);
     }
-    let value: Value =
-        serde_json::from_str(payload).map_err(|_| ProtocolError::InvalidPayload)?;
+    let value: Value = serde_json::from_str(payload).map_err(|_| ProtocolError::InvalidPayload)?;
     if !value.is_object() {
         return Err(ProtocolError::InvalidPayload);
     }
@@ -212,9 +211,7 @@ fn canonicalize_json_value(value: &Value, depth: usize) -> Result<String, Protoc
         }
         Value::Object(values) => {
             let mut entries: Vec<_> = values.iter().collect();
-            entries.sort_by(|(left, _), (right, _)| {
-                left.encode_utf16().cmp(right.encode_utf16())
-            });
+            entries.sort_by(|(left, _), (right, _)| left.encode_utf16().cmp(right.encode_utf16()));
 
             let mut output = String::from("{");
             for (index, (key, value)) in entries.into_iter().enumerate() {
@@ -439,7 +436,10 @@ mod tests {
 
     #[test]
     fn rejects_payload_nesting_over_64_levels() {
-        let input = format!("{{\"x\":{}}}", "[".repeat(65) + &"0".to_owned() + &"]".repeat(65));
+        let input = format!(
+            "{{\"x\":{}}}",
+            "[".repeat(65) + &"0".to_owned() + &"]".repeat(65)
+        );
         assert_eq!(
             canonicalize_payload_json(&input),
             Err(ProtocolError::InvalidPayload)
