@@ -98,8 +98,7 @@ pub fn read_frame<R: Read>(reader: &mut R) -> Result<Option<Vec<u8>>, FrameError
     }
 
     reader.read_exact(&mut header[1..])?;
-    let payload_len =
-        u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+    let payload_len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
     validate_frame_length(payload_len)?;
 
     let mut payload = vec![0_u8; payload_len];
