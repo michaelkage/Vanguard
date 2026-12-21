@@ -30,6 +30,19 @@ describe("canonicalizeJson", () => {
     expect(canonicalizeJson({ value: -0 })).toBe('{"value":0}');
   });
 
+
+  it("matches ECMAScript number formatting and UTF-16 key ordering", () => {
+    expect(canonicalizeJson({
+      a: 1.0,
+      b: -0,
+      c: 1e-6,
+      d: 1e-7,
+      e: 1e21,
+      "\uE000": 1,
+      "\u{10000}": 2
+    })).toBe('{"a":1,"b":0,"c":0.000001,"d":1e-7,"e":1e+21,"𐀀":2,"":1}');
+  });
+
   it("rejects non-finite numbers", () => {
     expect(() => canonicalizeJson({ value: Number.NaN })).toThrow("finite");
   });
