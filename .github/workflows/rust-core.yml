@@ -29,7 +29,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Resolve workspace dependencies when no lockfile exists
         run: |
-          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; else cargo metadata --format-version 1 > /dev/null; fi
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Test protocol
@@ -37,9 +37,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Compile release benchmark
-        run: cargo bench -p vanguard-protocol --no-run --locked
+        run: cargo bench --workspace --no-run --locked
       - name: Run Criterion smoke benchmarks
-        run: cargo bench -p vanguard-protocol --bench event_protocol --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
+        run: cargo bench --workspace --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
       - name: Commit resolved Cargo.lock
         if: success()
         run: |
