@@ -11,7 +11,7 @@ on:
       - feat/rust-core
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rust-core-${{ github.ref }}
@@ -27,14 +27,25 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Resolve workspace dependencies
+        run: cargo generate-lockfile
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Test protocol
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --locked
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Compile release benchmark
-        run: cargo bench -p vanguard-protocol --no-run
+        run: cargo bench -p vanguard-protocol --no-run --locked
+      - name: Commit resolved Cargo.lock
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "build(rust): lock workspace dependencies"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
       - name: Upload generated Cargo.lock
         if: always() && hashFiles('Cargo.lock') != ''
         uses: actions/upload-artifact@v4
