@@ -34,6 +34,7 @@ Validate the manual locally with `node --test scripts/site.node.mjs`.
 - `android-runtime` — existing Room storage foundation, retained during the migration for comparison and parity testing.
 - `protocol` — protocol contract and roadmap.
 - `docs/ARCHITECTURE_DECISIONS.md` — accepted engineering decisions and explicit security boundaries.
+- `docs/RUST_REWRITE_BLUEPRINT.md` — repository audit, Rust target architecture, FFI boundaries, optimization decisions, and migration gates.
 
 ## Requirements
 
