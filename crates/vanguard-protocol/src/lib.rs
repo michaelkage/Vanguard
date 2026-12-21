@@ -367,7 +367,10 @@ mod tests {
             payload_canonical_json: payload,
         };
         let canonical = canonical_unsigned_event(&unsigned).unwrap();
-        assert_eq!(canonical, fixture["unsignedCanonicalJson"].as_str().unwrap());
+        assert_eq!(
+            canonical,
+            fixture["unsignedCanonicalJson"].as_str().unwrap()
+        );
         assert_eq!(
             event_id(canonical.as_bytes()),
             fixture["eventId"].as_str().unwrap()
