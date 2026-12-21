@@ -27,8 +27,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Resolve workspace dependencies
-        run: cargo generate-lockfile
+      - name: Resolve workspace dependencies when no lockfile exists
+        run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Test protocol
