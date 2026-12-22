@@ -18,6 +18,7 @@ android {
   }
   sourceSets {
     main.java.srcDir('../../../protocol-core/src/main/kotlin')
+    androidTest.assets.srcDir('../../../protocol/test-vectors')
   }
   defaultConfig {
     minSdkVersion 23

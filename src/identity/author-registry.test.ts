@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { canonicalizeJson } from "../protocol/canonical-json";
+import registryFixture from "../../protocol/test-vectors/author-registry-v1.json";
 import {
   assertAuthorRegistrySnapshot,
+  canonicalAuthorRegistryMessage,
   CampusAuthorRegistry,
   type AuthorRegistrySnapshot,
   type AuthorRegistrySnapshotStore
@@ -81,6 +83,13 @@ function createRegistry(
 }
 
 describe("CampusAuthorRegistry", () => {
+  it("matches the shared Rust/Kotlin registry signature message vector", () => {
+    const snapshot = registryFixture.snapshot as AuthorRegistrySnapshot;
+    assertAuthorRegistrySnapshot(snapshot);
+    expect(canonicalAuthorRegistryMessage(snapshot)).toBe(
+      registryFixture.canonicalUnsignedMessage
+    );
+  });
   it("trusts only active keys in a fresh, server-signed campus snapshot", async () => {
     const memory = createStore();
     const { registry, verify } = createRegistry(memory.store);

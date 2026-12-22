@@ -2,6 +2,7 @@ package dev.vanguard.identity
 
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.charset.StandardCharsets
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -19,6 +20,24 @@ class NativeAuthorRegistryVerifierTest {
   private val provider = BouncyCastleProvider()
   private val campusId = "vanguard-test-campus"
   private val now = 1_800_000_000_000L
+
+  @Test
+  fun verifiesSharedRustTypeScriptAndKotlinRegistryVector() {
+    val context = InstrumentationRegistry.getInstrumentation().context
+    val fixture = context.assets.open("author-registry-v1.json").bufferedReader().use { it.readText() }
+    val root = org.json.JSONObject(fixture)
+    val snapshot = root.getJSONObject("snapshot")
+    val verifier = NativeAuthorRegistryVerifier(
+      pinnedServerPublicKey = root.getString("serverPublicKey"),
+      campusId = snapshot.getString("campusId"),
+      maxSnapshotAgeMillis = root.getLong("maxSnapshotAgeMs"),
+      allowedClockSkewMillis = root.getLong("allowedClockSkewMs")
+    )
+    val verified = verifier.verify(root.getString("snapshotCanonicalJson"), root.getLong("nowEpochMs"))
+    assertEquals(7L, verified.sequence)
+    assertTrue(verified.isActive("MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc"))
+    assertFalse(verified.isActive("MCowBQYDK2VwAyEAoJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA"))
+  }
 
   @Test
   fun verifiesCanonicalSnapshotAndReturnsOnlyActiveAuthorsAsTrusted() {
