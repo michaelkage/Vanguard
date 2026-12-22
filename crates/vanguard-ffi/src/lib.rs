@@ -29,6 +29,9 @@ pub const VG_INVALID_PROTOCOL: i32 = 6;
 pub const VG_INVALID_FRAME: i32 = 7;
 pub const VG_BUFFER_TOO_SMALL: i32 = 8;
 pub const VG_INVALID_REGISTRY: i32 = 9;
+pub const VG_CALLBACK_FAILED: i32 = 10;
+
+mod session_ffi;
 
 /// Returns the C ABI version. Callers should reject unsupported versions.
 #[no_mangle]
