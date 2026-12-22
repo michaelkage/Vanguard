@@ -10,6 +10,10 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 serde_json = "=1.0.138"
+rand_chacha = "=0.3.1"
+rand_core = "=0.6.4"
+zeroize = { version = "=1.8.1", features = ["derive"] }
 vanguard-protocol = { path = "../vanguard-protocol" }
 vanguard-trust = { path = "../vanguard-trust" }
 vanguard-wire = { path = "../vanguard-wire" }
+vanguard-session = { path = "../vanguard-session" }
