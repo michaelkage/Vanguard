@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vanguard-protocol", "crates/vanguard-wire", "crates/vanguard-trust", "crates/vanguard-session"]
+members = ["crates/vanguard-protocol", "crates/vanguard-wire", "crates/vanguard-trust", "crates/vanguard-session", "crates/vanguard-ffi"]
 
 [workspace.package]
 edition = "2021"

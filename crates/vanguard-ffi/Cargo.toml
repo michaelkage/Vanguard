@@ -1,0 +1,15 @@
+[package]
+name = "vanguard-ffi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+serde_json = "=1.0.138"
+vanguard-protocol = { path = "../vanguard-protocol" }
+vanguard-trust = { path = "../vanguard-trust" }
+vanguard-wire = { path = "../vanguard-wire" }
