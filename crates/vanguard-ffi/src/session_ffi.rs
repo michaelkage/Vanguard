@@ -1,8 +1,6 @@
 #![allow(clippy::missing_safety_doc)]
 
-use crate::{
-    VG_BUFFER_TOO_SMALL, VG_CALLBACK_FAILED, VG_INVALID_ARGUMENT, VG_NULL_POINTER, VG_OK,
-};
+use crate::{VG_BUFFER_TOO_SMALL, VG_CALLBACK_FAILED, VG_INVALID_ARGUMENT, VG_NULL_POINTER, VG_OK};
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use std::cell::Cell;
@@ -13,7 +11,7 @@ use vanguard_session::{
     accept, begin, decode_hello_frame, decode_response_frame, encode_hello_frame,
     encode_response_frame, AuthorTrustPolicy, HandshakeTimePolicy, IdentitySigner,
     PendingInitiatorHandshake, ReplayGuard, Role, SecurePeerSession, SessionError,
-    MIN_REPLAY_RETENTION_MILLIS, MAX_PACKET_BYTES, MAX_PLAINTEXT_BYTES,
+    MAX_PACKET_BYTES, MAX_PLAINTEXT_BYTES, MIN_REPLAY_RETENTION_MILLIS,
 };
 use zeroize::Zeroize;
 
@@ -403,7 +401,9 @@ pub unsafe extern "C" fn vanguard_session_accept_initiator_confirmation(
     let proof = unsafe { std::slice::from_raw_parts(proof, VG_SESSION_KEY_BYTES) };
     match handle.inner.accept_initiator_key_confirmation(proof) {
         Ok(response) => {
-            unsafe { ptr::copy_nonoverlapping(response.as_ptr(), responder_proof_out, response.len()) };
+            unsafe {
+                ptr::copy_nonoverlapping(response.as_ptr(), responder_proof_out, response.len())
+            };
             VG_OK
         }
         Err(_) => VG_INVALID_ARGUMENT,
