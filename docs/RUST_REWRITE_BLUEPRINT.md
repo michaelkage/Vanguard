@@ -44,7 +44,7 @@ The authenticated peer-session v2 protocol has a Kotlin/JVM reference and a nati
 
 The app manifest pins Expo SDK 58, React Native 0.88, React 19.3, Expo SQLite, SecureStore, Crypto and Vitest. Android modules add platform APIs, Google Play services Nearby, Room for the comparison storage module, and Bouncy Castle for Ed25519/X25519 provider compatibility. These are not interchangeable dependencies: they sit on different sides of the platform boundary.
 
-The `vanguard-protocol` crate uses Base64URL encoding, `ed25519-dalek`, Serde/Serde JSON, SHA-256, `thiserror`, `zeroize`, and `ryu-js` for ECMAScript-compatible number formatting. `vanguard-wire` currently uses `thiserror` and the standard library; it deliberately avoids a byte-buffer or async-runtime dependency. Criterion is used for microbenchmarks in both crates.
+The `vanguard-protocol` crate uses Base64URL encoding, `ed25519-dalek`, Serde/Serde JSON, SHA-256, `thiserror`, `zeroize`, and `ryu-js` for ECMAScript-compatible number formatting. `vanguard-wire` uses `thiserror` and the standard library; it deliberately avoids a byte-buffer or async-runtime dependency. `vanguard-trust` uses Base64URL, Ed25519, Serde/Serde JSON, SHA-256 and typed errors. Criterion is used for microbenchmarks across the workspace.
 
 ### Hot paths to measure
 
@@ -62,12 +62,12 @@ For this workload, network discovery, Android lifecycle scheduling, storage I/O 
 
 ## 4. Rust target architecture
 
-The current workspace contains `vanguard-protocol` and `vanguard-wire`; the remaining target boundaries are:
+The current workspace contains `vanguard-protocol`, `vanguard-wire`, and `vanguard-trust`; the remaining target boundaries are:
 
 - **`vanguard-protocol`** — versioned event/envelope models, canonical JSON, deterministic unsigned bytes, hashes, Ed25519 verification and strict validation.
 - **`vanguard-wire` (implemented, not yet integrated)** — bounded 4-byte big-endian transport frame codecs, length validation, stream reads/writes and zero-copy borrowed prefix decoding. Relay-packet JSON validation remains in the application ingress layer for now.
 - **`vanguard-session`** — authenticated peer-session state machine, X25519 ephemeral agreement, HKDF, directional AEAD, key confirmation, replay/sequence rules and explicit close semantics.
-- **`vanguard-trust`** — registry snapshot canonical encoding and validation, monotonic sequence/equivocation policy, freshness inputs and fail-closed author decisions.
+- **`vanguard-trust` (implemented, not yet integrated)** — exact canonical v1 snapshot parsing, pinned-server Ed25519 verification, campus/time/key validation, active-author lookup, and an in-memory monotonic sequence/equivocation state machine. Durable sequence/conflict persistence remains Android-owned.
 - **`vanguard-ffi`** — small versioned C/JNI-facing façade. It should expose opaque handles, byte slices, bounded operations and stable error codes—not Rust structs, allocator-owned strings, or private keys.
 - **Optional `vanguard-store`** — only if profiling proves a real advantage over Expo SQLite/SQLCipher and the SQLCipher/native integration, migrations, backup behavior and platform support are designed first.
 
@@ -117,7 +117,7 @@ The workspace release profile keeps the requested high-optimization settings (`o
 1. **Protocol-v1 parity** — Rust canonical JSON, fixed-field encoding, event IDs and verification must match TypeScript/Kotlin shared vectors byte-for-byte.
 2. **Canonical JSON hardening** — add edge vectors for UTF-16 ordering, ECMAScript number boundaries, escaping, duplicate keys, malformed Unicode, and nesting/size limits; run differential tests against the TypeScript reference.
 3. **Wire codec extraction** — the Rust frame codec is implemented and unit-tested with the 24 KiB ceiling, fragmented reads, clean EOF versus truncation, invalid-length rejection, consecutive frames, and borrowed prefix decoding. The remaining gate is integration behind the native radio adapter with cross-language framing vectors.
-4. **Trust-core extraction** — move deterministic registry snapshot validation and sequence/equivocation rules, retaining the pinned server key and fail-closed behavior.
+4. **Trust-core extraction** — Rust snapshot verification and sequence/equivocation decisions are implemented and consume a fixed-seed interoperability vector. TypeScript and Kotlin tests now consume that same fixture. Android durable persistence and the native policy remain Kotlin-owned; the Rust crate is not yet linked into the Android runtime.
 5. **Peer-session extraction** — port v2 handshake, key confirmation, replay/sequence and directional AEAD state machine; keep version/domain separation exact.
 6. **FFI contract** — define ABI versioning, opaque handles, byte-buffer ownership, error mapping, limits and teardown before connecting any mobile module.
 7. **Android adapter integration** — thin Kotlin wrappers call Rust; Android Keystore and all radio APIs remain native.
@@ -146,7 +146,7 @@ Implemented in `crates/vanguard-wire`:
 - Ten unit tests covering framing, fragmented input, maximum size, invalid lengths, truncation, consecutive frames and zero-copy behavior.
 - Criterion benchmarks for 1 KiB and 24 KiB encode and borrowed-prefix decode.
 
-### Preliminary CI benchmark sample
+\nImplemented in `crates/vanguard-trust`:\n- Strict v1 snapshot schema with duplicate/unknown field rejection, canonical wire JSON enforcement, campus slug and safe-integer checks.\n- 8 MiB and 100,000-author bounds, strictly sorted unique Ed25519 SPKI author keys, canonical unpadded base64url signatures.\n- Domain-separated Ed25519 verification against the pinned server key, expiry/freshness/future-skew validation, and fail-closed active-author lookup.\n- In-memory sequence/equivocation state machine with rollback rejection and conflict recovery only on a strictly newer sequence. Durable persistence remains host-owned.\n- Shared fixed-seed registry vector exercised by Rust and TypeScript tests and Android instrumentation.\n- Criterion benchmarks for full snapshot verification and active-author lookup.\n\n### Preliminary CI benchmark sample
 
 These are smoke measurements from GitHub-hosted Linux runners using 10 Criterion samples and a one-second measurement window. They are useful as a first Rust baseline only; the two benchmark runs may use different runner hardware, and they are not comparable to TypeScript/Kotlin or representative of Android devices.
 
@@ -167,7 +167,7 @@ The borrowed-prefix benchmark validates the four-byte header and returns a slice
 
 Not yet implemented or integrated:
 - Complete differential test vectors across TypeScript, Kotlin and Rust for all canonical JSON edge cases.
-- Rust trust, authenticated-session, storage or FFI crates.
+- Rust authenticated-session, storage or FFI crates.
 - Android/iOS native linkage and live radio adapter integration.
 - Real-device transport/session validation and production backend integration.
 - Android/iOS native linkage and app integration.
