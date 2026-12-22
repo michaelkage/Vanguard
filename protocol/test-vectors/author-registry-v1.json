@@ -1,0 +1,27 @@
+{
+  "description": "Fixed-seed author registry v1 interoperability fixture. Test-only Ed25519 seeds are repeated-byte constants.",
+  "serverPublicKey": "MCowBQYDK2VwAyEAIVL40Zt5HSRFMkLhXy6rbLfP-ntqXtMAl5YOBpiB2xI",
+  "nowEpochMs": 1800000000000,
+  "maxSnapshotAgeMs": 120000,
+  "allowedClockSkewMs": 300000,
+  "canonicalUnsignedMessage": "VANGUARD_AUTHOR_REGISTRY_V1\n{\"authors\":[{\"publicKey\":\"MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc\",\"status\":\"active\"},{\"publicKey\":\"MCowBQYDK2VwAyEAoJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA\",\"status\":\"suspended\"}],\"campusId\":\"vanguard-test-campus\",\"expiresAtEpochMs\":1800000060000,\"issuedAtEpochMs\":1799999999000,\"sequence\":7,\"version\":1}",
+  "snapshotCanonicalJson": "{\"authors\":[{\"publicKey\":\"MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc\",\"status\":\"active\"},{\"publicKey\":\"MCowBQYDK2VwAyEAoJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA\",\"status\":\"suspended\"}],\"campusId\":\"vanguard-test-campus\",\"expiresAtEpochMs\":1800000060000,\"issuedAtEpochMs\":1799999999000,\"sequence\":7,\"signature\":\"icQlUt5_qd3dtyCerKIQfVaH7vw8Yn2IEIgvCFx1qukDRhz2rnht8V3w_lXv3YlkBaNSP298j26F25s6Z7KwAQ\",\"version\":1}",
+  "snapshot": {
+    "version": 1,
+    "campusId": "vanguard-test-campus",
+    "sequence": 7,
+    "issuedAtEpochMs": 1799999999000,
+    "expiresAtEpochMs": 1800000060000,
+    "authors": [
+      {
+        "publicKey": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "status": "active"
+      },
+      {
+        "publicKey": "MCowBQYDK2VwAyEAoJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA",
+        "status": "suspended"
+      }
+    ],
+    "signature": "icQlUt5_qd3dtyCerKIQfVaH7vw8Yn2IEIgvCFx1qukDRhz2rnht8V3w_lXv3YlkBaNSP298j26F25s6Z7KwAQ"
+  }
+}
