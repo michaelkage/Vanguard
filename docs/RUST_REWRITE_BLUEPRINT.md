@@ -9,7 +9,7 @@ Vanguard is an Android-first, local-first mesh identity and communication applic
 
 The correct target is a **Rust protocol and security core behind narrow native adapters**, not a wholesale conversion of every file to Rust. Rust should own deterministic, platform-independent protocol logic and bounded binary processing. Android and iOS must retain ownership of their OS APIs, permission flows, lifecycle, and protected key custody. React Native remains the product UI and application composition layer unless measured evidence later justifies a separate Rust-powered interface.
 
-The Rust workspace now contains four deliberately narrow crates. `crates/vanguard-protocol` implements protocol-v1 event encoding, canonical payload JSON, event identifiers, signing and verification. `crates/vanguard-wire` implements the bounded length-prefixed radio frame codec. `crates/vanguard-trust` verifies the signed campus author-registry v1 snapshot and evaluates in-memory monotonic sequence/equivocation state. `crates/vanguard-session` implements the v2 authenticated ephemeral peer-session state machine, including transcript signatures, X25519, HKDF, directional AES-GCM and mutual key confirmation. All four crates are standalone Rust libraries; none is yet linked into Expo, the Android identity module, or the live radio transports.
+The Rust workspace now contains five deliberately narrow crates. `crates/vanguard-protocol` implements protocol-v1 event encoding, canonical payload JSON, event identifiers, signing and verification. `crates/vanguard-wire` implements the bounded length-prefixed radio frame codec. `crates/vanguard-trust` verifies the signed campus author-registry v1 snapshot and evaluates in-memory monotonic sequence/equivocation state. `crates/vanguard-session` implements the v2 authenticated ephemeral peer-session state machine, including transcript signatures, X25519, HKDF, directional AES-GCM and mutual key confirmation. The four protocol/security crates are standalone Rust libraries; the fifth crate, vanguard-ffi, packages selected protocol, wire and trust operations behind a versioned C ABI. The ABI is not yet linked into Expo, the Android identity module, or the live radio transports.
 
 ## 2. Existing system map
 
@@ -62,13 +62,13 @@ For this workload, network discovery, Android lifecycle scheduling, storage I/O 
 
 ## 4. Rust target architecture
 
-The current workspace contains `vanguard-protocol`, `vanguard-wire`, `vanguard-trust`, and `vanguard-session`; the remaining target boundaries are:
+The current workspace contains `vanguard-protocol`, `vanguard-wire`, `vanguard-trust`, `vanguard-session`, and `vanguard-ffi`; the remaining target boundaries are:
 
 - **`vanguard-protocol`** — versioned event/envelope models, canonical JSON, deterministic unsigned bytes, hashes, Ed25519 verification and strict validation.
 - **`vanguard-wire` (implemented, not yet integrated)** — bounded 4-byte big-endian transport frame codecs, length validation, stream reads/writes and zero-copy borrowed prefix decoding. Relay-packet JSON validation remains in the application ingress layer for now.
 - **`vanguard-session` (implemented, not yet integrated)** — authenticated peer-session state machine, X25519 ephemeral agreement, HKDF, directional AEAD, three-message key confirmation, in-memory replay guard, sequence rules and explicit close semantics. The host still owns durable replay/time state and must enforce the separate final-acknowledgement transport-delivery gate.
 - **`vanguard-trust` (implemented, not yet integrated)** — exact canonical v1 snapshot parsing, pinned-server Ed25519 verification, campus/time/key validation, active-author lookup, and an in-memory monotonic sequence/equivocation state machine. Durable sequence/conflict persistence remains Android-owned.
-- **`vanguard-ffi`** — small versioned C/JNI-facing façade. It should expose opaque handles, byte slices, bounded operations and stable error codes—not Rust structs, allocator-owned strings, or private keys.
+- **`vanguard-ffi` (ABI v1 implemented; platform integration pending)** — versioned C ABI for event canonicalization/ID/verification, bounded frame encode/decode, and signed registry snapshot verification. It uses caller-owned buffers, two-pass output sizing, stable status codes and offsets instead of Rust-owned pointers. Session handles and JNI/Expo wrappers remain future work.
 - **Optional `vanguard-store`** — only if profiling proves a real advantage over Expo SQLite/SQLCipher and the SQLCipher/native integration, migrations, backup behavior and platform support are designed first.
 
 The Rust crates should be pure and deterministic where possible. Platform I/O is injected through adapters. Protocol state transitions should be testable without Android, radios, a database, or a network.
@@ -119,7 +119,7 @@ The workspace release profile keeps the requested high-optimization settings (`o
 3. **Wire codec extraction** — the Rust frame codec is implemented and unit-tested with the 24 KiB ceiling, fragmented reads, clean EOF versus truncation, invalid-length rejection, consecutive frames, and borrowed prefix decoding. The remaining gate is integration behind the native radio adapter with cross-language framing vectors.
 4. **Trust-core extraction** — Rust snapshot verification and sequence/equivocation decisions are implemented and consume a fixed-seed interoperability vector. TypeScript and Kotlin tests now consume that same fixture. Android durable persistence and the native policy remain Kotlin-owned; the Rust crate is not yet linked into the Android runtime.
 5. **Peer-session extraction** — the Rust v2 state-machine crate is implemented and has Rust-side handshake, key-confirmation, replay/sequence and bidirectional AEAD tests. The remaining gate is byte-for-byte cross-language handshake vectors and a host wrapper that preserves the native durable replay/time and final-acknowledgement delivery gates.
-6. **FFI contract** — define ABI versioning, opaque handles, byte-buffer ownership, error mapping, limits and teardown before connecting any mobile module.
+6. **FFI contract** — ABI v1 now defines versioning, caller-owned byte buffers, two-pass output sizing, stable error mapping and protocol limits for event, wire and registry operations. Opaque session handles, session callbacks and JNI/Expo teardown semantics remain to be designed before mobile integration.
 7. **Android adapter integration** — thin Kotlin wrappers call Rust; Android Keystore and all radio APIs remain native.
 8. **Storage decision** — benchmark current SQLCipher path before deciding whether Rust should participate in storage. Do not replace the database engine by assumption.
 9. **Cross-language verification** — run TypeScript, Kotlin/JVM and Rust against the same event, trust, framing and handshake vectors.
@@ -154,6 +154,17 @@ Implemented in `crates/vanguard-trust`:
 - Shared fixed-seed registry vector exercised by Rust and TypeScript tests and Android instrumentation.
 - Criterion benchmarks for full snapshot verification and active-author lookup.
 
+Implemented in `crates/vanguard-ffi`:
+- Versioned C ABI v1 with a stable integer status-code set and ABI version query.
+- Caller-owned input/output memory only; no Rust-allocated buffer or borrowed pointer crosses the ABI boundary.
+- Two-pass output sizing for canonical payload bytes, event IDs and encoded wire frames.
+- Protocol-v1 canonical JSON, event-ID generation and strict event-envelope verification exports.
+- Bounded frame encoding and borrowed prefix decoding exported as payload offset/length/consumed metadata.
+- Pinned-key campus registry snapshot verification exported with accepted sequence output. Durable sequence/equivocation persistence remains host-owned.
+- Handwritten C header in `crates/vanguard-ffi/include/vanguard.h`.
+- Rust tests cover two-pass output, canonicalization, pointer validation, invalid UTF-8, input bounds and borrowed frame offsets.
+- No signing-key import, private-key API, traffic-key export, session handle API, or Android JNI wrapper is exposed.
+
 Implemented in `crates/vanguard-session`:
 - Version-2 fixed-width hello and response codecs with the existing `VGH2` framing and big-endian field layout.
 - Ed25519-authenticated initiator and responder transcript signatures, using the existing Vanguard domain strings and length-framed transcript format.
@@ -186,8 +197,8 @@ The borrowed-prefix benchmark validates the four-byte header and returns a slice
 
 Not yet implemented or integrated:
 - Complete differential test vectors across TypeScript, Kotlin and Rust for all canonical JSON edge cases and the v2 authenticated-session transcript/traffic flow.
-- Rust storage and FFI crates; the session crate exists but is not integrated into the Android or Expo runtime.
-- Android/iOS native linkage and live radio adapter integration.
+- Rust storage crate; the C ABI exists but is not integrated into Android JNI or Expo. Session opaque handles/callbacks are not yet exported.
+- Android/iOS native linkage and live radio adapter integration. The C ABI's host-link and Android ARM64 compile gates are being added to CI.
 - Real-device transport/session validation and production backend integration.
 
 No claim of production readiness, end-to-end encrypted messaging, physical-device interoperability, or measured performance improvement is made by this blueprint.
