@@ -19,8 +19,6 @@ use zeroize::Zeroize;
 
 pub const VG_SESSION_KEY_BYTES: usize = 32;
 pub const VG_SESSION_IDENTITY_KEY_BYTES: usize = 44;
-pub const VG_SESSION_NONCE_BYTES: usize = 32;
-pub const VG_SESSION_ID_BYTES: usize = 16;
 const RESPONSE_FRAME_BYTES: usize = 4 + 241;
 
 pub type VgSignCallback = unsafe extern "C" fn(
@@ -115,9 +113,9 @@ impl ReplayGuard for CallbackReplay {
     }
 }
 
-fn make_time_policy(
-    host: VgHostCallbacks,
-) -> Result<(HandshakeTimePolicy<Box<dyn FnMut() -> u64>>, Rc<Cell<bool>>), i32> {
+type HostTimePolicy = HandshakeTimePolicy<Box<dyn FnMut() -> u64>>;
+
+fn make_time_policy(host: VgHostCallbacks) -> Result<(HostTimePolicy, Rc<Cell<bool>>), i32> {
     let callback = host.clock.ok_or(VG_INVALID_ARGUMENT)?;
     let failed = Rc::new(Cell::new(false));
     let failed_in_clock = Rc::clone(&failed);
