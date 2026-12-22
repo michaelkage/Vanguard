@@ -11,9 +11,9 @@ use std::ptr;
 use std::rc::Rc;
 use vanguard_session::{
     accept, begin, decode_hello_frame, decode_response_frame, encode_hello_frame,
-    encode_response_frame, AuthorTrustPolicy, BoundedInMemoryReplayGuard, HandshakeTimePolicy,
-    Hello, IdentitySigner, PendingInitiatorHandshake, ReplayGuard, Response, Role, SecurePeerSession,
-    SessionError, MIN_REPLAY_RETENTION_MILLIS, MAX_PACKET_BYTES, MAX_PLAINTEXT_BYTES,
+    encode_response_frame, AuthorTrustPolicy, HandshakeTimePolicy, IdentitySigner,
+    PendingInitiatorHandshake, ReplayGuard, Role, SecurePeerSession, SessionError,
+    MIN_REPLAY_RETENTION_MILLIS, MAX_PACKET_BYTES, MAX_PLAINTEXT_BYTES,
 };
 use zeroize::Zeroize;
 
@@ -121,7 +121,7 @@ fn make_time_policy(
     let callback = host.clock.ok_or(VG_INVALID_ARGUMENT)?;
     let failed = Rc::new(Cell::new(false));
     let failed_in_clock = Rc::clone(&failed);
-    let mut clock: Box<dyn FnMut() -> u64> = Box::new(move || {
+    let clock: Box<dyn FnMut() -> u64> = Box::new(move || {
         let mut now = 0_u64;
         let status = unsafe { callback(host.context, &mut now) };
         if status != VG_OK {
@@ -131,8 +131,6 @@ fn make_time_policy(
             now
         }
     });
-    let policy = HandshakeTimePolicy::with_defaults(&mut *clock);
-    // Keep the boxed closure itself as the generic callback object.
     let policy = HandshakeTimePolicy::with_defaults(clock);
     Ok((policy, failed))
 }
