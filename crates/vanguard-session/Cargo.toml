@@ -1,0 +1,25 @@
+[package]
+name = "vanguard-session"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aes-gcm = "=0.10.3"
+ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std", "zeroize"] }
+hkdf = "=0.12.4"
+hmac = "=0.12.1"
+rand_core = "=0.6.4"
+sha2 = "=0.10.8"
+thiserror = "=2.0.11"
+x25519-dalek = { version = "=2.0.1", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = { version = "=1.8.1", features = ["derive"] }
+
+[dev-dependencies]
+criterion = "=0.5.1"
+rand_chacha = "=0.3.1"
+
+[[bench]]
+name = "peer_session"
+harness = false
