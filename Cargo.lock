@@ -897,6 +897,7 @@ name = "vanguard-session"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "base64",
  "criterion",
  "ed25519-dalek",
  "hkdf",
