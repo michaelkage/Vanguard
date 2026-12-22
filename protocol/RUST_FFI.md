@@ -1,6 +1,6 @@
 # Vanguard C ABI v1
 
-Status: implemented as a host-buildable Rust cdylib/staticlib with a checked-in C header. Android ARM64 target compilation and a native C link smoke test are enforced by the Rust CI workflow. No JNI/Expo wrapper is wired yet.
+Status: implemented as a host-buildable Rust cdylib/staticlib with a checked-in C header. Android ARM64 target compilation and a native C link smoke test are enforced by the Rust CI workflow. The peer-session v2 opaque-handle C API is implemented; JNI/Expo wiring is still pending.
 
 ## Build artifacts
 
@@ -21,7 +21,7 @@ Header: `crates/vanguard-ffi/include/vanguard.h`.
 - Inputs are pointer/length pairs. The caller must keep the referenced memory readable for the duration of the call.
 - Output buffers are caller-owned. Functions report required byte length through an output parameter and return `VG_BUFFER_TOO_SMALL` when capacity is insufficient.
 - No NUL terminator is appended to byte outputs.
-- No Rust-owned allocation, Rust slice, or borrowed pointer is returned to the host.
+- No Rust-owned byte buffer, Rust slice, or borrowed pointer is returned to the host. Opaque handles are allocated and freed only through paired ABI lifecycle functions.
 - Frame-prefix decode returns offset, payload length and consumed byte count relative to the input buffer.
 - The caller owns synchronization and lifetime of all pointers and context.
 
@@ -37,6 +37,11 @@ The C ABI checks null pointers and protocol-specific size ceilings, but it canno
 | `vanguard_wire_encode_frame` | Encode a 4-byte big-endian length-prefixed frame | Payload 1..24 KiB |
 | `vanguard_wire_decode_frame_prefix` | Decode first frame without copying payload | Returns offsets into caller-owned input |
 | `vanguard_trust_verify_snapshot` | Verify pinned-key-signed registry snapshot | Returns sequence; persistence/equivocation state remains host-owned |
+| `vanguard_session_begin` / `pending_hello` | Create initiator handshake and retrieve hello frame | Identity signing, clock and entropy are host callbacks |
+| `vanguard_session_accept_hello` | Verify hello, claim durable replay state and produce response | Trust and replay policy are host callbacks; replay claim must be atomic and durable |
+| `vanguard_session_pending_complete` | Complete initiator handshake and produce first confirmation | Pending handle is consumed exactly once |
+| `vanguard_session_accept_*confirmation*` | Execute three-message key confirmation | Initiator traffic remains gated until `mark_confirmation_sent` |
+| `vanguard_session_encrypt` / `decrypt` | Authenticated session traffic | Sequence numbers advance only after successful operations and sufficient output capacity |
 
 ## Security boundaries
 
@@ -44,15 +49,23 @@ The C ABI checks null pointers and protocol-specific size ceilings, but it canno
 - Event verification checks the event's self-declared author key and signature. The host must separately apply the verified campus-author registry policy before accepting an author.
 - Registry verification requires the server public key to be pinned by the host. Never trust a public key supplied by the snapshot itself.
 - Registry monotonic sequence, same-sequence equivocation detection, durable replay claims and rollback-aware time persistence remain platform-owned until an explicit state-storage ABI is designed.
-- The ABI does not expose peer-session traffic keys or session handles. The Kotlin native peer-session manager remains the active session boundary and continues to own Android Keystore, durable replay state, persisted clock and transport-delivery promotion.
+- The ABI exposes opaque peer-session handles, but never traffic keys or identity private keys. Handles must be serialized by the host; concurrent calls on one handle are unsupported.
+- The host callback context must outlive every pending/session handle that can invoke it. Free handles before releasing callback context.
+- The identity `sign` callback must use the Android Keystore-backed key. The C ABI only receives the public SPKI and asks the host to sign transcript bytes.
+- The host `random` callback must fill the complete 32-byte seed with cryptographically secure random bytes or return failure. Rust expands it with ChaCha20Rng; callback failure is fail-closed.
+- The host `clock` callback must return trusted epoch milliseconds. Callback failure aborts the handshake.
+- `is_trusted` must check the host's current verified author registry. `claim_replay` must atomically and durably claim `(session_id, initiator_nonce)` for at least the supplied retention period. Returning zero rejects.
+- The initiator must not call `vanguard_session_mark_confirmation_sent` until the transport reports delivery of its final confirmation acknowledgement. A local queue/write acceptance is not remote delivery.
+- The responder enables traffic only after it verifies that final acknowledgement.
+- Calls on one handle must be serialized. Never use a handle after its matching `*_free` call.
 - Do not route private keys, traffic keys, trust booleans, or session secrets through JavaScript.
 
 ## Native integration sequence
 
 1. Build the Rust library for the target Android ABI and package it with the native module.
 2. Add a thin JNI adapter that validates Java byte-array sizes before pinning/copying and maps status codes to typed Kotlin errors.
-3. Keep Android Keystore signing and persisted trust/replay/time state in Kotlin. Use Rust for bounded protocol operations only.
+3. Implement JNI callbacks backed by Android Keystore signing, the persisted clock, verified trust registry, durable replay storage and a CSPRNG. Keep those state stores in Kotlin; Rust owns the cryptographic session state.
 4. Add Android instrumentation tests that invoke the actual loaded native library and compare results against the Kotlin/TypeScript fixtures.
 5. Only after that, add a typed Expo module facade. JavaScript must receive public results and bounded byte payloads, never native key material.
 
-No native Android library has yet been loaded by the app, and no physical-device ABI validation is claimed.
+The C ABI is not yet called from JNI, no native Android library has yet been loaded by the app, and no physical-device ABI validation is claimed.
