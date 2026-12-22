@@ -1,6 +1,6 @@
 # Authenticated peer-session reference v2
 
-Status: shared Kotlin protocol core, native Android handshake manager, native durable replay guard, persisted rollback-detecting clock, typed Expo API, and raw Android Bluetooth Classic/Wi-Fi Direct transports are implemented. The radio transports are not yet wired to the handshake manager; physical-device validation remains incomplete.
+Status: shared Kotlin protocol core, native Android handshake manager, native durable replay guard, persisted rollback-detecting clock, typed Expo API, raw Android Bluetooth Classic/Wi-Fi Direct transports, and a standalone Rust v2 session-core mirror are implemented. The Rust crate is not linked into Android or Expo and has not yet passed cross-language handshake vectors. The radio transports are not yet wired to the handshake manager; physical-device validation remains incomplete.
 
 Ed25519 authenticates the handshake transcript. Fresh X25519 ephemeral key pairs derive session traffic keys. The Ed25519 signing key is never used for key agreement. A valid signature proves control of a key, not campus enrollment.
 
@@ -63,6 +63,14 @@ The native manager adds a transport-delivery gate: the initiator manager does no
 
 Secret arrays are cleared best-effort after use and on session close. Provider-owned copies may remain until garbage collection; this is not hardware-isolated secret storage.
 
+## Rust session-core mirror
+
+The `crates/vanguard-session` Rust library now mirrors the v2 handshake and packet-state-machine contract. It implements the fixed-width `VGH2` hello/response frames, the same domain-separated and length-framed Ed25519 transcript messages, ephemeral X25519 agreement, HKDF-SHA-256 key schedule, directional AES-256-GCM packet protection, three-message HMAC key confirmation, strict sequence handling, and caller-injected trust/time/replay interfaces.
+
+The Rust crate deliberately does not own Android Keystore identity custody, durable replay persistence, a rollback-resistant persisted clock, radio lifecycle, or a transport-delivery acknowledgement. Its included replay guard is process-local and in-memory. The host integration must retain the native manager's separate final-acknowledgement delivery gate: do not expose the initiator's session to application traffic merely because the Rust protocol object has generated the acknowledgement; promote it only after the transport reports verified delivery. A local socket write or flush is not proof of remote receipt.
+
+Rust unit tests currently exercise Rust-to-Rust handshake and bidirectional packet flows. They are not a substitute for a shared deterministic Kotlin/Rust handshake fixture. Until exact cross-language transcript, frame, key-schedule, confirmation, and packet vectors pass, the Kotlin/JVM and native Android implementations remain the active reference.
+
 ## Android provider and identity integration
 
 The shared protocol-core Kotlin sources are compiled into the Android identity module. The handshake API accepts an explicitly supplied JCA Provider for Ed25519/X25519 key parsing, X25519 key generation, and key agreement. Android supplies Bouncy Castle directly; no process-global provider registration is performed. The Android path avoids `java.util.Base64` and resolves `NamedParameterSpec` reflectively only for the JDK-default provider path, keeping the injected-provider path compatible with the module's API 23 floor.
@@ -85,7 +93,7 @@ The manager enforces state-specific calls, 30-second pending deadlines, bounded 
 
 ## Implemented
 
-- Ed25519-authenticated v2 transcript and fixed-width binary codec.
+- Ed25519-authenticated v2 transcript and fixed-width binary codec in Kotlin, with a standalone Rust mirror in `crates/vanguard-session`.
 - Signed creation timestamp and expiry/future-skew checks on both peers.
 - Fresh X25519, HKDF-SHA-256, directional AES-256-GCM.
 - Three-message mutual transcript key confirmation.
@@ -99,8 +107,8 @@ The manager enforces state-specific calls, 30-second pending deadlines, bounded 
 
 ## Not implemented or not yet validated
 
-- Android Nearby, Bluetooth Classic, and Wi-Fi Direct connection lifecycle integration, authenticated-session binding, and verified final-confirmation delivery semantics. The raw Bluetooth/Wi-Fi Direct transports are documented in [RADIO_TRANSPORTS.md](RADIO_TRANSPORTS.md).
-- Android provider/device compatibility validation on API 23 and current physical Android devices.
+- Cross-language deterministic Kotlin/Rust handshake and packet test vectors, plus Android Nearby, Bluetooth Classic, and Wi-Fi Direct connection lifecycle integration, authenticated-session binding, and verified final-confirmation delivery semantics. The raw Bluetooth/Wi-Fi Direct transports are documented in [RADIO_TRANSPORTS.md](RADIO_TRANSPORTS.md).
+- Android provider/device compatibility validation on API 23 and current physical Android devices; Rust Android ABI linkage is not implemented.
 - Two-physical-device handshake, key confirmation, packet exchange, reconnect, and disconnect tests.
 - Rekey policy, message storage, receipts, direct-message UI, or iOS crypto/transport adapter.
 - Server-side enrollment, registry issuance, key rotation/revocation, and snapshot distribution.
