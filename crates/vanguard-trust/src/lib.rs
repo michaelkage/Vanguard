@@ -122,7 +122,9 @@ impl VerifiedAuthorRegistrySnapshot {
             .authors
             .binary_search_by(|entry| entry.public_key.as_str().cmp(public_key))
             .ok()
-            .is_some_and(|index| self.snapshot.authors[index].status == AuthorRegistryStatus::Active)
+            .is_some_and(|index| {
+                self.snapshot.authors[index].status == AuthorRegistryStatus::Active
+            })
     }
 
     fn digest(&self) -> &[u8; 32] {
@@ -173,14 +175,14 @@ pub fn verify_snapshot(
         return Err(RegistryError::NonCanonicalJson);
     }
 
-    let server_key =
-        decode_ed25519_spki(pinned_server_public_key).map_err(|_| RegistryError::InvalidPinnedKey)?;
+    let server_key = decode_ed25519_spki(pinned_server_public_key)
+        .map_err(|_| RegistryError::InvalidPinnedKey)?;
     let server_verifying_key =
         VerifyingKey::from_bytes(&server_key).map_err(|_| RegistryError::InvalidPinnedKey)?;
     let signature_bytes = decode_canonical_base64url(&snapshot.signature, 86, 64)
         .map_err(|_| RegistryError::InvalidSignatureEncoding)?;
-    let signature =
-        Signature::from_slice(&signature_bytes).map_err(|_| RegistryError::InvalidSignatureEncoding)?;
+    let signature = Signature::from_slice(&signature_bytes)
+        .map_err(|_| RegistryError::InvalidSignatureEncoding)?;
     let message = format!("{SIGNATURE_DOMAIN}{canonical_unsigned}");
     server_verifying_key
         .verify_strict(message.as_bytes(), &signature)
@@ -227,9 +229,7 @@ fn validate_snapshot_fields(
     {
         return Err(RegistryError::InvalidTimestamp);
     }
-    if snapshot.issued_at_epoch_ms > now
-        && snapshot.issued_at_epoch_ms - now > allowed_skew
-    {
+    if snapshot.issued_at_epoch_ms > now && snapshot.issued_at_epoch_ms - now > allowed_skew {
         return Err(RegistryError::FutureIssued);
     }
     if snapshot.expires_at_epoch_ms <= now {
@@ -299,9 +299,7 @@ fn decode_ed25519_spki(value: &str) -> Result<[u8; 32], ()> {
         .map_err(|_| ())
 }
 
-fn canonical_unsigned_snapshot(
-    snapshot: &AuthorRegistrySnapshot,
-) -> Result<String, RegistryError> {
+fn canonical_unsigned_snapshot(snapshot: &AuthorRegistrySnapshot) -> Result<String, RegistryError> {
     let mut authors = String::from("[");
     for (index, entry) in snapshot.authors.iter().enumerate() {
         if index > 0 {
@@ -438,12 +436,8 @@ mod tests {
     fn verifies_the_shared_registry_interoperability_vector() {
         let verified = verified_fixture();
         assert_eq!(verified.sequence(), 7);
-        assert!(verified.is_active(
-            "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc"
-        ));
-        assert!(!verified.is_active(
-            "MCowBQYDK2VwAyEAoJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA"
-        ));
+        assert!(verified.is_active("MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc"));
+        assert!(!verified.is_active("MCowBQYDK2VwAyEAoJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA"));
         assert!(!verified.is_active("MCowBQYDK2VwAyEAinvalid"));
     }
 
@@ -467,7 +461,14 @@ mod tests {
         let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         let wire = fixture["snapshotCanonicalJson"].as_str().unwrap();
         assert_eq!(
-            verify_snapshot(&format!(" {wire}"), SERVER_KEY, CAMPUS, NOW, 120_000, 300_000),
+            verify_snapshot(
+                &format!(" {wire}"),
+                SERVER_KEY,
+                CAMPUS,
+                NOW,
+                120_000,
+                300_000
+            ),
             Err(RegistryError::NonCanonicalJson)
         );
         let unknown = wire.replacen("{\"authors\":", "{\"extra\":0,\"authors\":", 1);
@@ -482,7 +483,14 @@ mod tests {
         let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         let wire = fixture["snapshotCanonicalJson"].as_str().unwrap();
         assert_eq!(
-            verify_snapshot(wire, SERVER_KEY, CAMPUS, 1_800_000_060_000, 120_000, 300_000),
+            verify_snapshot(
+                wire,
+                SERVER_KEY,
+                CAMPUS,
+                1_800_000_060_000,
+                120_000,
+                300_000
+            ),
             Err(RegistryError::Expired)
         );
         assert_eq!(
@@ -490,7 +498,14 @@ mod tests {
             Err(RegistryError::Stale)
         );
         assert_eq!(
-            verify_snapshot(wire, SERVER_KEY, CAMPUS, 1_799_999_000_000, 120_000, 300_000),
+            verify_snapshot(
+                wire,
+                SERVER_KEY,
+                CAMPUS,
+                1_799_999_000_000,
+                120_000,
+                300_000
+            ),
             Err(RegistryError::FutureIssued)
         );
         assert_eq!(
@@ -503,8 +518,14 @@ mod tests {
     fn sequence_state_rejects_rollback_and_accepts_identical_snapshot() {
         let verified = verified_fixture();
         let mut state = RegistrySequenceState::default();
-        assert_eq!(state.observe(&verified), RegistrySequenceDecision::Installed);
-        assert_eq!(state.observe(&verified), RegistrySequenceDecision::Unchanged);
+        assert_eq!(
+            state.observe(&verified),
+            RegistrySequenceDecision::Installed
+        );
+        assert_eq!(
+            state.observe(&verified),
+            RegistrySequenceDecision::Unchanged
+        );
         assert_eq!(state.accepted_sequence(), Some(7));
         assert!(!state.is_conflicted());
     }
