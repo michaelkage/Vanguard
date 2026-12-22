@@ -205,18 +205,26 @@ pub unsafe extern "C" fn vanguard_trust_verify_snapshot(
             Ok(value) => value,
             Err(status) => return status,
         };
-    let pinned_bytes =
-        match unsafe { read_input(pinned_server_key, pinned_server_key_len, MAX_PINNED_KEY_BYTES) }
-        {
-            Ok(value) => value,
-            Err(status) => return status,
-        };
-    let campus_bytes =
-        match unsafe { read_input(expected_campus_id, expected_campus_id_len, MAX_CAMPUS_ID_BYTES) }
-        {
-            Ok(value) => value,
-            Err(status) => return status,
-        };
+    let pinned_bytes = match unsafe {
+        read_input(
+            pinned_server_key,
+            pinned_server_key_len,
+            MAX_PINNED_KEY_BYTES,
+        )
+    } {
+        Ok(value) => value,
+        Err(status) => return status,
+    };
+    let campus_bytes = match unsafe {
+        read_input(
+            expected_campus_id,
+            expected_campus_id_len,
+            MAX_CAMPUS_ID_BYTES,
+        )
+    } {
+        Ok(value) => value,
+        Err(status) => return status,
+    };
     let snapshot = match std::str::from_utf8(snapshot_bytes) {
         Ok(value) => value,
         Err(_) => return VG_INVALID_UTF8,
