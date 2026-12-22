@@ -1362,17 +1362,19 @@ mod tests {
 
     #[test]
     fn handshake_time_policy_enforces_inclusive_freshness_and_rollback() {
-        let mut now = 100_000;
-        let mut policy = HandshakeTimePolicy::with_defaults(|| now);
+        use std::cell::Cell;
+
+        let now = Cell::new(100_000);
+        let mut policy = HandshakeTimePolicy::with_defaults(|| now.get());
         assert_eq!(
-            policy.validate_created_at(now + MAX_FUTURE_SKEW_MILLIS),
+            policy.validate_created_at(now.get() + MAX_FUTURE_SKEW_MILLIS),
             Ok(())
         );
         assert_eq!(
-            policy.validate_created_at(now - MAX_HANDSHAKE_AGE_MILLIS),
+            policy.validate_created_at(now.get() - MAX_HANDSHAKE_AGE_MILLIS),
             Ok(())
         );
-        now -= 1;
+        now.set(now.get() - 1);
         assert_eq!(policy.capture_now(), Err(SessionError::ClockRollback));
     }
 
