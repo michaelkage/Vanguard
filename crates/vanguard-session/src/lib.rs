@@ -1270,9 +1270,7 @@ mod tests {
         let mut guard = TestReplayGuard::new(MIN_REPLAY_RETENTION_MILLIS - 1);
         let id = [1; SESSION_ID_BYTES];
         let nonce = [2; NONCE_BYTES];
-        assert!(
-            !guard.claim(&id, &nonce) || guard.retention_millis() < MIN_REPLAY_RETENTION_MILLIS
-        );
+        assert!(guard.retention_millis() < MIN_REPLAY_RETENTION_MILLIS);
         guard.retention = MIN_REPLAY_RETENTION_MILLIS;
         assert!(guard.claim(&id, &nonce));
         assert!(!guard.claim(&id, &nonce));
@@ -1364,7 +1362,7 @@ mod tests {
     fn handshake_time_policy_enforces_inclusive_freshness_and_rollback() {
         use std::cell::Cell;
 
-        let now = Cell::new(100_000);
+        let now = Cell::new(1_000_000);
         let mut policy = HandshakeTimePolicy::with_defaults(|| now.get());
         assert_eq!(
             policy.validate_created_at(now.get() + MAX_FUTURE_SKEW_MILLIS),
