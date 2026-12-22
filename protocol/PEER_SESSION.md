@@ -1,6 +1,6 @@
 # Authenticated peer-session reference v2
 
-Status: shared Kotlin protocol core, native Android handshake manager, native durable replay guard, persisted rollback-detecting clock, typed Expo API, raw Android Bluetooth Classic/Wi-Fi Direct transports, and a standalone Rust v2 session-core mirror are implemented. The Rust crate is not linked into Android or Expo and has not yet passed cross-language handshake vectors. The radio transports are not yet wired to the handshake manager; physical-device validation remains incomplete.
+Status: shared Kotlin protocol core, native Android handshake manager, native durable replay guard, persisted rollback-detecting clock, typed Expo API, raw Android Bluetooth Classic/Wi-Fi Direct transports, and a standalone Rust v2 session-core mirror are implemented. Kotlin and Rust both pass the same deterministic v2 handshake/key-schedule/packet interoperability fixture. The Rust crate is not linked into Android or Expo. The radio transports are not yet wired to the handshake manager; physical-device validation remains incomplete.
 
 Ed25519 authenticates the handshake transcript. Fresh X25519 ephemeral key pairs derive session traffic keys. The Ed25519 signing key is never used for key agreement. A valid signature proves control of a key, not campus enrollment.
 
@@ -69,7 +69,7 @@ The `crates/vanguard-session` Rust library now mirrors the v2 handshake and pack
 
 The Rust crate deliberately does not own Android Keystore identity custody, durable replay persistence, a rollback-resistant persisted clock, radio lifecycle, or a transport-delivery acknowledgement. Its included replay guard is process-local and in-memory. The host integration must retain the native manager's separate final-acknowledgement delivery gate: do not expose the initiator's session to application traffic merely because the Rust protocol object has generated the acknowledgement; promote it only after the transport reports verified delivery. A local socket write or flush is not proof of remote receipt.
 
-Rust unit tests currently exercise Rust-to-Rust handshake and bidirectional packet flows. They are not a substitute for a shared deterministic Kotlin/Rust handshake fixture. Until exact cross-language transcript, frame, key-schedule, confirmation, and packet vectors pass, the Kotlin/JVM and native Android implementations remain the active reference.
+Both Rust and Kotlin protocol test suites now consume protocol/test-vectors/peer-session-v2.properties. The fixture verifies fixed-width hello/response frames, both Ed25519 transcript signatures, X25519 shared-secret agreement, the complete HKDF output, all three confirmation MACs, and deterministic AES-GCM packets in both directions. Its fixed ephemeral private keys are test-only and must never be reused in a deployed application. The Kotlin/JVM and native Android implementations remain the active production reference until the Rust library is linked and exercised through the real Android transport.
 
 ## Android provider and identity integration
 
@@ -107,7 +107,7 @@ The manager enforces state-specific calls, 30-second pending deadlines, bounded 
 
 ## Not implemented or not yet validated
 
-- Cross-language deterministic Kotlin/Rust handshake and packet test vectors, plus Android Nearby, Bluetooth Classic, and Wi-Fi Direct connection lifecycle integration, authenticated-session binding, and verified final-confirmation delivery semantics. The raw Bluetooth/Wi-Fi Direct transports are documented in [RADIO_TRANSPORTS.md](RADIO_TRANSPORTS.md).
+- Android Nearby, Bluetooth Classic, and Wi-Fi Direct connection lifecycle integration, authenticated-session binding, and verified final-confirmation delivery semantics. The shared deterministic Kotlin/Rust vector now passes. The raw Bluetooth/Wi-Fi Direct transports are documented in [RADIO_TRANSPORTS.md](RADIO_TRANSPORTS.md).
 - Android provider/device compatibility validation on API 23 and current physical Android devices; Rust Android ABI linkage is not implemented.
 - Two-physical-device handshake, key confirmation, packet exchange, reconnect, and disconnect tests.
 - Rekey policy, message storage, receipts, direct-message UI, or iOS crypto/transport adapter.
