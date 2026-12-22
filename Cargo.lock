@@ -868,6 +868,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vanguard-ffi"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "vanguard-protocol",
+ "vanguard-trust",
+ "vanguard-wire",
+]
+
+[[package]]
 name = "vanguard-protocol"
 version = "0.1.0"
 dependencies = [
