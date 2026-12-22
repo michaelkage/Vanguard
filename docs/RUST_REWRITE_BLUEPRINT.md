@@ -173,7 +173,7 @@ Implemented in `crates/vanguard-session`:
 - Strict monotonically increasing packet sequences, transcript/direction/sequence-bound AEAD associated data, bounded 24 KiB packet size, and failed-authentication sequence preservation.
 - Caller-injected identity signer, author-trust policy, replay guard and rollback-detecting time policy. The included bounded in-memory replay guard is process-local only.
 - Zeroization of ephemeral shared secrets and session traffic secrets on close.
-- Rust unit tests cover frame round trips, transcript signature tampering, trust rejection, freshness boundaries, rollback, replay, key confirmation, bidirectional traffic, packet order and failed-tag behavior.
+- Rust unit tests cover frame round trips, transcript signature tampering, trust rejection, freshness boundaries, rollback, replay, key confirmation, bidirectional traffic, packet order and failed-tag behavior. Rust and Kotlin both consume the same deterministic v2 fixture, checking handshake frames/signatures, X25519 shared secret, HKDF output, confirmation proofs and bidirectional AES-GCM packet bytes.
 - Criterion benchmark target compiles in release mode and is included in CI smoke benchmarking. No cross-runtime performance claim is made.
 
 ### Preliminary CI benchmark sample
@@ -192,8 +192,11 @@ These are smoke measurements from GitHub-hosted Linux runners using 10 Criterion
 | Borrowed decode prefix, 1 KiB | 745 ps |
 | Encode 24 KiB frame | 169.28 ns |
 | Borrowed decode prefix, 24 KiB | 745 ps |
+| HKDF-SHA-256 output, 104 bytes | 806.68 ns |
+| Full authenticated handshake + three-message confirmation | 300.04 µs |
+| AES-256-GCM round trip, 1 KiB plaintext | 2.2155 µs |
 
-The borrowed-prefix benchmark validates the four-byte header and returns a slice; it does not scan or copy the payload and is not a complete socket-read benchmark. These figures do not establish an application-level speedup. A fair comparison still requires equivalent TypeScript/Kotlin implementations on identical hardware, plus allocation, latency-distribution, battery and binary-size measurements.
+The borrowed-prefix benchmark validates the four-byte header and returns a slice; it does not scan or copy the payload and is not a complete socket-read benchmark. Session measurements were collected in a separate run on GitHub-hosted Linux and are indicative microbenchmarks, not Android results. These figures do not establish an application-level speedup. A fair comparison still requires equivalent TypeScript/Kotlin implementations on identical hardware, plus allocation, latency-distribution, battery and binary-size measurements.
 
 Not yet implemented or integrated:
 - Complete differential test vectors across TypeScript, Kotlin and Rust for all canonical JSON edge cases and the v2 authenticated-session transcript/traffic flow.
