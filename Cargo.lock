@@ -743,6 +743,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vanguard-trust"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "criterion",
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "vanguard-wire"
 version = "0.1.0"
 dependencies = [
