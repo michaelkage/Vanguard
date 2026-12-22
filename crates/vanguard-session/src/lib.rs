@@ -1188,7 +1188,10 @@ mod tests {
     #[test]
     fn fixed_width_handshake_frames_round_trip() {
         let (mut initiator, mut responder) = establish_unconfirmed();
-        assert_eq!(initiator.remote_identity_public_key_spki().len(), ED25519_SPKI_BYTES);
+        assert_eq!(
+            initiator.remote_identity_public_key_spki().len(),
+            ED25519_SPKI_BYTES
+        );
         confirm(&mut initiator, &mut responder);
         let payload = b"handshake codec parity";
         let packet = initiator.encrypt(payload).unwrap();
