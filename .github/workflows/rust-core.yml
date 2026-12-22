@@ -45,6 +45,17 @@ jobs:
           cat > /tmp/vanguard_ffi_smoke.c <<'EOF'
           #include "vanguard.h"
           int main(void) {
+              VgIdentityCallbacks identity = {0};
+              VgHostCallbacks host = {0};
+              VgPendingHandshake *pending = 0;
+              VgSession *session = 0;
+              (void)identity; (void)host; (void)pending; (void)session;
+              (void)&vanguard_session_begin;
+              (void)&vanguard_session_pending_hello;
+              (void)&vanguard_session_accept_hello;
+              (void)&vanguard_session_pending_complete;
+              (void)&vanguard_session_encrypt;
+              (void)&vanguard_session_decrypt;
               return vanguard_abi_version() == VANGUARD_ABI_VERSION ? 0 : 1;
           }
           EOF
