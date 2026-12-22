@@ -8,7 +8,7 @@
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use rand_core::{CryptoRng, RngCore};
@@ -35,10 +35,12 @@ const RESPONSE_FRAME_BYTES: usize = 241;
 const ED25519_SPKI_BYTES: usize = 44;
 const X25519_SPKI_BYTES: usize = 44;
 const SIGNATURE_BYTES: usize = 64;
-const ED25519_SPKI_PREFIX: [u8; 12] =
-    [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
-const X25519_SPKI_PREFIX: [u8; 12] =
-    [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00];
+const ED25519_SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+const X25519_SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
+];
 const HANDSHAKE_MAGIC: [u8; 4] = *b"VGH2";
 const HELLO_DOMAIN: &[u8] = b"VANGUARD_PEER_HELLO_V2";
 const RESPONSE_DOMAIN: &[u8] = b"VANGUARD_PEER_RESPONSE_V2";
@@ -115,7 +117,11 @@ where
 
 pub trait ReplayGuard {
     fn retention_millis(&self) -> u64;
-    fn claim(&mut self, session_id: &[u8; SESSION_ID_BYTES], initiator_nonce: &[u8; NONCE_BYTES]) -> bool;
+    fn claim(
+        &mut self,
+        session_id: &[u8; SESSION_ID_BYTES],
+        initiator_nonce: &[u8; NONCE_BYTES],
+    ) -> bool;
 }
 
 pub struct HandshakeTimePolicy<F>
@@ -137,9 +143,7 @@ where
         maximum_age_millis: u64,
         maximum_future_skew_millis: u64,
     ) -> Result<Self, SessionError> {
-        if !(1..=600_000).contains(&maximum_age_millis)
-            || maximum_future_skew_millis > 120_000
-        {
+        if !(1..=600_000).contains(&maximum_age_millis) || maximum_future_skew_millis > 120_000 {
             return Err(SessionError::InvalidFreshnessConfiguration);
         }
         Ok(Self {
@@ -160,9 +164,7 @@ where
     }
 
     pub fn minimum_replay_retention_millis(&self) -> u64 {
-        self.maximum_age_millis
-            + self.maximum_future_skew_millis
-            + REPLAY_RETENTION_MARGIN_MILLIS
+        self.maximum_age_millis + self.maximum_future_skew_millis + REPLAY_RETENTION_MARGIN_MILLIS
     }
 
     pub fn capture_now(&mut self) -> Result<u64, SessionError> {
@@ -297,7 +299,8 @@ where
     let identity_public_key_spki = identity.public_key_spki();
     validate_ed25519_spki(&identity_public_key_spki)?;
     let ephemeral_private_key = StaticSecret::random_from_rng(&mut *rng);
-    let ephemeral_public_key_spki = encode_x25519_spki(*X25519PublicKey::from(&ephemeral_private_key).as_bytes());
+    let ephemeral_public_key_spki =
+        encode_x25519_spki(*X25519PublicKey::from(&ephemeral_private_key).as_bytes());
     let mut session_id = [0_u8; SESSION_ID_BYTES];
     let mut initiator_nonce = [0_u8; NONCE_BYTES];
     rng.fill_bytes(&mut session_id);
@@ -365,7 +368,10 @@ where
     if replay_guard.retention_millis() < time_policy.minimum_replay_retention_millis() {
         return Err(SessionError::InsufficientReplayRetention);
     }
-    if !replay_guard.claim(&candidate_hello.session_id, &candidate_hello.initiator_nonce) {
+    if !replay_guard.claim(
+        &candidate_hello.session_id,
+        &candidate_hello.initiator_nonce,
+    ) {
         return Err(SessionError::Replay);
     }
 
@@ -403,7 +409,10 @@ where
         signature,
     };
 
-    let shared_secret = agree(&ephemeral_private_key, &candidate_hello.ephemeral_public_key_spki)?;
+    let shared_secret = agree(
+        &ephemeral_private_key,
+        &candidate_hello.ephemeral_public_key_spki,
+    )?;
     let transcript = transcript_hash(candidate_hello, &response)?;
     let session = derive_session(
         &shared_secret,
@@ -544,7 +553,8 @@ fn validate_response_shape(response: &Response) -> Result<(), SessionError> {
 
 fn validate_response_for_hello(response: &Response, hello: &Hello) -> Result<(), SessionError> {
     validate_response_shape(response)?;
-    if response.session_id != hello.session_id || response.initiator_nonce != hello.initiator_nonce {
+    if response.session_id != hello.session_id || response.initiator_nonce != hello.initiator_nonce
+    {
         return Err(SessionError::InvalidInput);
     }
     Ok(())
@@ -554,7 +564,9 @@ fn validate_ed25519_spki(spki: &[u8; ED25519_SPKI_BYTES]) -> Result<(), SessionE
     if spki[..12] != ED25519_SPKI_PREFIX {
         return Err(SessionError::InvalidInput);
     }
-    let raw: [u8; 32] = spki[12..].try_into().map_err(|_| SessionError::InvalidInput)?;
+    let raw: [u8; 32] = spki[12..]
+        .try_into()
+        .map_err(|_| SessionError::InvalidInput)?;
     VerifyingKey::from_bytes(&raw).map_err(|_| SessionError::InvalidInput)?;
     Ok(())
 }
@@ -572,10 +584,13 @@ fn verify_ed25519(
     signature: &[u8; SIGNATURE_BYTES],
 ) -> Result<(), SessionError> {
     validate_ed25519_spki(public_key_spki)?;
-    let raw: [u8; 32] = public_key_spki[12..].try_into().map_err(|_| SessionError::InvalidInput)?;
+    let raw: [u8; 32] = public_key_spki[12..]
+        .try_into()
+        .map_err(|_| SessionError::InvalidInput)?;
     let key = VerifyingKey::from_bytes(&raw).map_err(|_| SessionError::InvalidInput)?;
     let signature = Signature::from_bytes(signature);
-    key.verify_strict(message, &signature).map_err(|_| SessionError::InvalidSignature)
+    key.verify_strict(message, &signature)
+        .map_err(|_| SessionError::InvalidSignature)
 }
 
 fn encode_x25519_spki(raw: [u8; 32]) -> [u8; X25519_SPKI_BYTES] {
@@ -667,12 +682,15 @@ fn transcript_hash(hello: &Hello, response: &Response) -> Result<[u8; 32], Sessi
 }
 
 fn encode_fields(fields: &[&[u8]]) -> Result<Vec<u8>, SessionError> {
-    let total = fields.iter().try_fold(0_usize, |sum, field| {
-        if field.len() > MAX_PACKET_BYTES {
-            return None;
-        }
-        sum.checked_add(4)?.checked_add(field.len())
-    }).ok_or(SessionError::InvalidInput)?;
+    let total = fields
+        .iter()
+        .try_fold(0_usize, |sum, field| {
+            if field.len() > MAX_PACKET_BYTES {
+                return None;
+            }
+            sum.checked_add(4)?.checked_add(field.len())
+        })
+        .ok_or(SessionError::InvalidInput)?;
     let mut output = Vec::with_capacity(total);
     for field in fields {
         let length = u32::try_from(field.len()).map_err(|_| SessionError::InvalidInput)?;
@@ -693,7 +711,8 @@ pub fn hkdf_sha256(
     }
     let hkdf = Hkdf::<Sha256>::new(Some(salt), input_key_material);
     let mut output = vec![0_u8; output_length];
-    hkdf.expand(info, &mut output).map_err(|_| SessionError::InvalidHkdfLength)?;
+    hkdf.expand(info, &mut output)
+        .map_err(|_| SessionError::InvalidHkdfLength)?;
     Ok(output)
 }
 
@@ -705,19 +724,42 @@ fn derive_session(
 ) -> Result<SecurePeerSession, SessionError> {
     let mut output = [0_u8; HKDF_OUTPUT_BYTES];
     let hkdf = Hkdf::<Sha256>::new(Some(transcript_hash), shared_secret);
-    hkdf.expand(KEY_DERIVATION_DOMAIN, &mut output).map_err(|_| SessionError::Crypto)?;
+    hkdf.expand(KEY_DERIVATION_DOMAIN, &mut output)
+        .map_err(|_| SessionError::Crypto)?;
 
     let i2r_key: [u8; 32] = output[0..32].try_into().map_err(|_| SessionError::Crypto)?;
-    let i2r_prefix: [u8; 4] = output[32..36].try_into().map_err(|_| SessionError::Crypto)?;
-    let r2i_key: [u8; 32] = output[36..68].try_into().map_err(|_| SessionError::Crypto)?;
-    let r2i_prefix: [u8; 4] = output[68..72].try_into().map_err(|_| SessionError::Crypto)?;
-    let confirmation_key: [u8; 32] = output[72..104].try_into().map_err(|_| SessionError::Crypto)?;
+    let i2r_prefix: [u8; 4] = output[32..36]
+        .try_into()
+        .map_err(|_| SessionError::Crypto)?;
+    let r2i_key: [u8; 32] = output[36..68]
+        .try_into()
+        .map_err(|_| SessionError::Crypto)?;
+    let r2i_prefix: [u8; 4] = output[68..72]
+        .try_into()
+        .map_err(|_| SessionError::Crypto)?;
+    let confirmation_key: [u8; 32] = output[72..104]
+        .try_into()
+        .map_err(|_| SessionError::Crypto)?;
     output.zeroize();
 
     let (send_key, send_prefix, receive_key, receive_prefix, send_direction, receive_direction) =
         match role {
-            Role::Initiator => (i2r_key, i2r_prefix, r2i_key, r2i_prefix, b"i2r".to_vec(), b"r2i".to_vec()),
-            Role::Responder => (r2i_key, r2i_prefix, i2r_key, i2r_prefix, b"r2i".to_vec(), b"i2r".to_vec()),
+            Role::Initiator => (
+                i2r_key,
+                i2r_prefix,
+                r2i_key,
+                r2i_prefix,
+                b"i2r".to_vec(),
+                b"r2i".to_vec(),
+            ),
+            Role::Responder => (
+                r2i_key,
+                r2i_prefix,
+                i2r_key,
+                i2r_prefix,
+                b"r2i".to_vec(),
+                b"i2r".to_vec(),
+            ),
         };
 
     Ok(SecurePeerSession {
@@ -831,7 +873,13 @@ impl SecurePeerSession {
         let aad = packet_aad(&self.transcript_hash, &self.send_direction, sequence)?;
         let cipher = Aes256Gcm::new_from_slice(&self.send_key).map_err(|_| SessionError::Crypto)?;
         let mut ciphertext = cipher
-            .encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext, aad: &aad })
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: &aad,
+                },
+            )
             .map_err(|_| SessionError::Crypto)?;
         let mut packet = Vec::with_capacity(9 + ciphertext.len());
         packet.push(VERSION as u8);
@@ -853,15 +901,26 @@ impl SecurePeerSession {
         if packet[0] != VERSION as u8 {
             return Err(SessionError::UnsupportedVersion);
         }
-        let sequence = u64::from_be_bytes(packet[1..9].try_into().map_err(|_| SessionError::InvalidPacket)?);
+        let sequence = u64::from_be_bytes(
+            packet[1..9]
+                .try_into()
+                .map_err(|_| SessionError::InvalidPacket)?,
+        );
         if sequence != self.receive_sequence {
             return Err(SessionError::OutOfOrder);
         }
         let nonce = make_nonce(&self.receive_nonce_prefix, sequence);
         let aad = packet_aad(&self.transcript_hash, &self.receive_direction, sequence)?;
-        let cipher = Aes256Gcm::new_from_slice(&self.receive_key).map_err(|_| SessionError::Crypto)?;
+        let cipher =
+            Aes256Gcm::new_from_slice(&self.receive_key).map_err(|_| SessionError::Crypto)?;
         let plaintext = cipher
-            .decrypt(Nonce::from_slice(&nonce), Payload { msg: &packet[9..], aad: &aad })
+            .decrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: &packet[9..],
+                    aad: &aad,
+                },
+            )
             .map_err(|_| SessionError::AuthenticationFailed)?;
         if plaintext.len() > MAX_PLAINTEXT_BYTES {
             return Err(SessionError::PacketTooLarge);
@@ -940,7 +999,12 @@ fn packet_aad(
     direction: &[u8],
     sequence: u64,
 ) -> Result<Vec<u8>, SessionError> {
-    encode_fields(&[PACKET_DOMAIN, transcript_hash, direction, &sequence.to_be_bytes()])
+    encode_fields(&[
+        PACKET_DOMAIN,
+        transcript_hash,
+        direction,
+        &sequence.to_be_bytes(),
+    ])
 }
 
 pub struct BoundedInMemoryReplayGuard {
@@ -957,11 +1021,7 @@ impl BoundedInMemoryReplayGuard {
         Self::build(capacity, ttl_millis, None)
     }
 
-    pub fn with_clock<F>(
-        capacity: usize,
-        ttl_millis: u64,
-        clock: F,
-    ) -> Result<Self, SessionError>
+    pub fn with_clock<F>(capacity: usize, ttl_millis: u64, clock: F) -> Result<Self, SessionError>
     where
         F: FnMut() -> u64 + 'static,
     {
@@ -1017,7 +1077,8 @@ impl ReplayGuard for BoundedInMemoryReplayGuard {
         if self.entries.contains_key(&key) || self.entries.len() >= self.capacity {
             return false;
         }
-        self.entries.insert(key, now.saturating_add(self.ttl_millis));
+        self.entries
+            .insert(key, now.saturating_add(self.ttl_millis));
         true
     }
 }
@@ -1025,6 +1086,7 @@ impl ReplayGuard for BoundedInMemoryReplayGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
     use rand_chacha::ChaCha20Rng;
     use rand_core::SeedableRng;
 
@@ -1039,7 +1101,10 @@ mod tests {
             let mut public_key = [0_u8; ED25519_SPKI_BYTES];
             public_key[..12].copy_from_slice(&ED25519_SPKI_PREFIX);
             public_key[12..].copy_from_slice(signing_key.verifying_key().as_bytes());
-            Self { signing_key, public_key }
+            Self {
+                signing_key,
+                public_key,
+            }
         }
     }
 
@@ -1060,7 +1125,10 @@ mod tests {
 
     impl TestReplayGuard {
         fn new(retention: u64) -> Self {
-            Self { claims: HashMap::new(), retention }
+            Self {
+                claims: HashMap::new(),
+                retention,
+            }
         }
     }
 
@@ -1100,21 +1168,27 @@ mod tests {
         .unwrap();
         let response_frame = encode_response_frame(&accepted.response).unwrap();
         let response = decode_response_frame(&response_frame).unwrap();
-        let initiator_session = pending.complete(&response, &trusted, &mut initiator_clock).unwrap();
+        let initiator_session = pending
+            .complete(&response, &trusted, &mut initiator_clock)
+            .unwrap();
         (initiator_session, accepted.session)
     }
 
     fn confirm(initiator: &mut SecurePeerSession, responder: &mut SecurePeerSession) {
         let first = initiator.create_initiator_key_confirmation().unwrap();
         let second = responder.accept_initiator_key_confirmation(&first).unwrap();
-        let acknowledgement = initiator.accept_responder_key_confirmation(&second).unwrap();
-        responder.accept_initiator_key_confirmation_ack(&acknowledgement).unwrap();
+        let acknowledgement = initiator
+            .accept_responder_key_confirmation(&second)
+            .unwrap();
+        responder
+            .accept_initiator_key_confirmation_ack(&acknowledgement)
+            .unwrap();
     }
 
     #[test]
     fn fixed_width_handshake_frames_round_trip() {
         let (mut initiator, mut responder) = establish_unconfirmed();
-        assert!(initiator.remote_identity_public_key_spki().len() == ED25519_SPKI_BYTES);
+        assert_eq!(initiator.remote_identity_public_key_spki().len(), ED25519_SPKI_BYTES);
         confirm(&mut initiator, &mut responder);
         let payload = b"handshake codec parity";
         let packet = initiator.encrypt(payload).unwrap();
@@ -1126,7 +1200,10 @@ mod tests {
         let (mut initiator, mut responder) = establish_unconfirmed();
         assert!(!initiator.is_confirmed());
         assert!(!responder.is_confirmed());
-        assert_eq!(initiator.encrypt(b"blocked"), Err(SessionError::NotConfirmed));
+        assert_eq!(
+            initiator.encrypt(b"blocked"),
+            Err(SessionError::NotConfirmed)
+        );
         confirm(&mut initiator, &mut responder);
         assert!(initiator.is_confirmed());
         assert!(responder.is_confirmed());
@@ -1158,12 +1235,28 @@ mod tests {
         let mut replay = TestReplayGuard::new(MIN_REPLAY_RETENTION_MILLIS);
         let trusted = |_key: &[u8; ED25519_SPKI_BYTES]| true;
         assert_eq!(
-            accept(&tampered, &responder, &trusted, &mut replay, &mut responder_clock, &mut rng).err(),
+            accept(
+                &tampered,
+                &responder,
+                &trusted,
+                &mut replay,
+                &mut responder_clock,
+                &mut rng
+            )
+            .err(),
             Some(SessionError::InvalidSignature)
         );
         let untrusted = |_key: &[u8; ED25519_SPKI_BYTES]| false;
         assert_eq!(
-            accept(pending.hello(), &responder, &untrusted, &mut replay, &mut responder_clock, &mut rng).err(),
+            accept(
+                pending.hello(),
+                &responder,
+                &untrusted,
+                &mut replay,
+                &mut responder_clock,
+                &mut rng
+            )
+            .err(),
             Some(SessionError::UntrustedPeer)
         );
         assert!(replay.claims.is_empty());
@@ -1174,7 +1267,9 @@ mod tests {
         let mut guard = TestReplayGuard::new(MIN_REPLAY_RETENTION_MILLIS - 1);
         let id = [1; SESSION_ID_BYTES];
         let nonce = [2; NONCE_BYTES];
-        assert!(!guard.claim(&id, &nonce) || guard.retention_millis() < MIN_REPLAY_RETENTION_MILLIS);
+        assert!(
+            !guard.claim(&id, &nonce) || guard.retention_millis() < MIN_REPLAY_RETENTION_MILLIS
+        );
         guard.retention = MIN_REPLAY_RETENTION_MILLIS;
         assert!(guard.claim(&id, &nonce));
         assert!(!guard.claim(&id, &nonce));
@@ -1182,10 +1277,15 @@ mod tests {
 
     #[test]
     fn bounded_replay_guard_expires_entries_and_rejects_clock_rollback() {
-        use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+        use std::sync::{
+            atomic::{AtomicU64, Ordering},
+            Arc,
+        };
         let now = Arc::new(AtomicU64::new(0));
         let clock = Arc::clone(&now);
-        let mut guard = BoundedInMemoryReplayGuard::with_clock(1, 100, move || clock.load(Ordering::SeqCst)).unwrap();
+        let mut guard =
+            BoundedInMemoryReplayGuard::with_clock(1, 100, move || clock.load(Ordering::SeqCst))
+                .unwrap();
         assert!(guard.claim(&[1; 16], &[2; 32]));
         assert!(!guard.claim(&[3; 16], &[4; 32]));
         now.store(100, Ordering::SeqCst);
@@ -1201,7 +1301,10 @@ mod tests {
         let valid = initiator.encrypt(b"authenticated").unwrap();
         let mut tampered = valid.clone();
         *tampered.last_mut().unwrap() ^= 1;
-        assert_eq!(responder.decrypt(&tampered), Err(SessionError::AuthenticationFailed));
+        assert_eq!(
+            responder.decrypt(&tampered),
+            Err(SessionError::AuthenticationFailed)
+        );
         assert_eq!(responder.decrypt(&valid).unwrap(), b"authenticated");
     }
 
@@ -1223,10 +1326,14 @@ mod tests {
     #[test]
     fn hkdf_sha256_matches_rfc_5869_test_case_one() {
         fn hex(value: &str) -> Vec<u8> {
-            value.as_bytes().chunks_exact(2).map(|pair| {
-                let text = std::str::from_utf8(pair).unwrap();
-                u8::from_str_radix(text, 16).unwrap()
-            }).collect()
+            value
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| {
+                    let text = std::str::from_utf8(pair).unwrap();
+                    u8::from_str_radix(text, 16).unwrap()
+                })
+                .collect()
         }
         let ikm = vec![0x0b; 22];
         let output = hkdf_sha256(
@@ -1234,37 +1341,54 @@ mod tests {
             &hex("000102030405060708090a0b0c"),
             &hex("f0f1f2f3f4f5f6f7f8f9"),
             42,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(
             output,
             hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
         );
-        assert_eq!(hkdf_sha256(&ikm, &[], &[], 0), Err(SessionError::InvalidHkdfLength));
-        assert_eq!(hkdf_sha256(&ikm, &[], &[], 8161), Err(SessionError::InvalidHkdfLength));
+        assert_eq!(
+            hkdf_sha256(&ikm, &[], &[], 0),
+            Err(SessionError::InvalidHkdfLength)
+        );
+        assert_eq!(
+            hkdf_sha256(&ikm, &[], &[], 8161),
+            Err(SessionError::InvalidHkdfLength)
+        );
     }
 
     #[test]
     fn handshake_time_policy_enforces_inclusive_freshness_and_rollback() {
         let mut now = 100_000;
         let mut policy = HandshakeTimePolicy::with_defaults(|| now);
-        assert_eq!(policy.validate_created_at(now + MAX_FUTURE_SKEW_MILLIS), Ok(()));
-        assert_eq!(policy.validate_created_at(now - MAX_HANDSHAKE_AGE_MILLIS), Ok(()));
+        assert_eq!(
+            policy.validate_created_at(now + MAX_FUTURE_SKEW_MILLIS),
+            Ok(())
+        );
+        assert_eq!(
+            policy.validate_created_at(now - MAX_HANDSHAKE_AGE_MILLIS),
+            Ok(())
+        );
         now -= 1;
         assert_eq!(policy.capture_now(), Err(SessionError::ClockRollback));
     }
 
     #[test]
     fn rejects_wrong_handshake_frame_type_and_trailing_bytes() {
-        let (mut initiator, _) = establish_unconfirmed();
-        let _ = &mut initiator;
         let identity = TestIdentity::new(7);
         let mut clock = time_policy();
         let mut rng = ChaCha20Rng::from_seed([8; 32]);
         let pending = begin(&identity, &mut clock, &mut rng).unwrap();
         let frame = encode_hello_frame(pending.hello()).unwrap();
-        assert_eq!(decode_response_frame(&frame), Err(SessionError::InvalidFrame));
+        assert_eq!(
+            decode_response_frame(&frame),
+            Err(SessionError::InvalidFrame)
+        );
         let mut trailing = frame.clone();
         trailing.push(0);
-        assert_eq!(decode_hello_frame(&trailing), Err(SessionError::InvalidFrame));
+        assert_eq!(
+            decode_hello_frame(&trailing),
+            Err(SessionError::InvalidFrame)
+        );
     }
 }
