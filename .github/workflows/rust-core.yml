@@ -42,6 +42,8 @@ jobs:
         run: cargo bench -p vanguard-protocol --bench event_protocol --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
       - name: Run wire Criterion smoke benchmarks
         run: cargo bench -p vanguard-wire --bench frame_codec --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
+      - name: Run trust Criterion smoke benchmarks
+        run: cargo bench -p vanguard-trust --bench author_registry --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
       - name: Commit resolved Cargo.lock
         if: success()
         run: |
