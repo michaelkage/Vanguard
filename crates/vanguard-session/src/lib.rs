@@ -1394,4 +1394,156 @@ mod tests {
             Err(SessionError::InvalidFrame)
         );
     }
+
+    const PEER_SESSION_VECTOR: &str =
+        include_str!("../../../protocol/test-vectors/peer-session-v2.properties");
+
+    fn vector_text(key: &str) -> &'static str {
+        PEER_SESSION_VECTOR
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .find_map(|(name, value)| (name == key).then_some(value))
+            .unwrap_or_else(|| panic!("missing peer-session vector field: {key}"))
+    }
+
+    fn vector_bytes(key: &str) -> Vec<u8> {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine as _;
+        URL_SAFE_NO_PAD.decode(vector_text(key)).unwrap()
+    }
+
+    fn vector_hex32(key: &str) -> [u8; 32] {
+        let value = vector_text(key);
+        assert_eq!(value.len(), 64);
+        let mut output = [0_u8; 32];
+        for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+            let pair = std::str::from_utf8(pair).unwrap();
+            output[index] = u8::from_str_radix(pair, 16).unwrap();
+        }
+        output
+    }
+
+    #[test]
+    fn matches_shared_kotlin_peer_session_v2_interoperability_vector() {
+        let hello_frame = vector_bytes("helloFrame");
+        let response_frame = vector_bytes("responseFrame");
+        let hello = decode_hello_frame(&hello_frame).unwrap();
+        let response = decode_response_frame(&response_frame).unwrap();
+
+        assert_eq!(hello.version, VERSION);
+        assert_eq!(hello.created_at_epoch_ms, vector_text("createdAtEpochMs").parse().unwrap());
+        assert_eq!(hello.session_id.as_slice(), vector_bytes("sessionId"));
+        assert_eq!(hello.initiator_nonce.as_slice(), vector_bytes("initiatorNonce"));
+        assert_eq!(hello.identity_public_key_spki.as_slice(), vector_bytes("initiatorIdentitySpki"));
+        assert_eq!(hello.ephemeral_public_key_spki.as_slice(), vector_bytes("initiatorEphemeralSpki"));
+        assert_eq!(response.identity_public_key_spki.as_slice(), vector_bytes("responderIdentitySpki"));
+        assert_eq!(response.ephemeral_public_key_spki.as_slice(), vector_bytes("responderEphemeralSpki"));
+        assert_eq!(encode_hello_frame(&hello).unwrap(), hello_frame);
+        assert_eq!(encode_response_frame(&response).unwrap(), response_frame);
+
+        let hello_unsigned = hello_unsigned_bytes(
+            hello.created_at_epoch_ms,
+            &hello.session_id,
+            &hello.initiator_nonce,
+            &hello.ephemeral_public_key_spki,
+            &hello.identity_public_key_spki,
+        )
+        .unwrap();
+        verify_ed25519(
+            &hello.identity_public_key_spki,
+            &hello_unsigned,
+            &hello.signature,
+        )
+        .unwrap();
+        assert_eq!(hello.signature.as_slice(), vector_bytes("initiatorSignature"));
+
+        let response_unsigned = response_unsigned_bytes(
+            &hello,
+            &response.session_id,
+            &response.initiator_nonce,
+            &response.responder_nonce,
+            &response.ephemeral_public_key_spki,
+            &response.identity_public_key_spki,
+        )
+        .unwrap();
+        verify_ed25519(
+            &response.identity_public_key_spki,
+            &response_unsigned,
+            &response.signature,
+        )
+        .unwrap();
+        assert_eq!(response.signature.as_slice(), vector_bytes("responderSignature"));
+
+        let transcript = transcript_hash(&hello, &response).unwrap();
+        assert_eq!(transcript.as_slice(), vector_bytes("transcriptHash"));
+
+        let initiator_ephemeral = StaticSecret::from(vector_hex32("initiatorEphemeralPrivateKey"));
+        let responder_ephemeral = StaticSecret::from(vector_hex32("responderEphemeralPrivateKey"));
+        assert_eq!(
+            encode_x25519_spki(*X25519PublicKey::from(&initiator_ephemeral).as_bytes()),
+            hello.ephemeral_public_key_spki
+        );
+        assert_eq!(
+            encode_x25519_spki(*X25519PublicKey::from(&responder_ephemeral).as_bytes()),
+            response.ephemeral_public_key_spki
+        );
+        let initiator_shared = agree(&initiator_ephemeral, &response.ephemeral_public_key_spki).unwrap();
+        let responder_shared = agree(&responder_ephemeral, &hello.ephemeral_public_key_spki).unwrap();
+        assert_eq!(initiator_shared, responder_shared);
+        assert_eq!(initiator_shared.as_slice(), vector_bytes("x25519SharedSecret"));
+
+        let mut initiator = derive_session(
+            &initiator_shared,
+            &transcript,
+            Role::Initiator,
+            response.identity_public_key_spki,
+        )
+        .unwrap();
+        let mut responder = derive_session(
+            &responder_shared,
+            &transcript,
+            Role::Responder,
+            hello.identity_public_key_spki,
+        )
+        .unwrap();
+
+        assert_eq!(initiator.send_key.as_slice(), vector_bytes("initiatorToResponderKey"));
+        assert_eq!(
+            initiator.send_nonce_prefix.as_slice(),
+            vector_bytes("initiatorToResponderNoncePrefix")
+        );
+        assert_eq!(responder.send_key.as_slice(), vector_bytes("responderToInitiatorKey"));
+        assert_eq!(
+            responder.send_nonce_prefix.as_slice(),
+            vector_bytes("responderToInitiatorNoncePrefix")
+        );
+        assert_eq!(initiator.confirmation_key.as_slice(), vector_bytes("confirmationKey"));
+
+        let initiator_proof = initiator.create_initiator_key_confirmation().unwrap();
+        assert_eq!(initiator_proof.as_slice(), vector_bytes("initiatorConfirmation"));
+        let responder_proof = responder
+            .accept_initiator_key_confirmation(&initiator_proof)
+            .unwrap();
+        assert_eq!(responder_proof.as_slice(), vector_bytes("responderConfirmation"));
+        let acknowledgement = initiator
+            .accept_responder_key_confirmation(&responder_proof)
+            .unwrap();
+        assert_eq!(acknowledgement.as_slice(), vector_bytes("initiatorAcknowledgement"));
+        responder
+            .accept_initiator_key_confirmation_ack(&acknowledgement)
+            .unwrap();
+        assert!(initiator.is_confirmed());
+        assert!(responder.is_confirmed());
+
+        let plaintext = vector_bytes("packetPlaintext");
+        let initiator_packet = initiator.encrypt(&plaintext).unwrap();
+        assert_eq!(initiator_packet, vector_bytes("initiatorPacketSequence0"));
+        assert_eq!(responder.decrypt(&initiator_packet).unwrap(), plaintext);
+
+        let reverse_plaintext = vector_bytes("responderPacketPlaintext");
+        let responder_packet = responder.encrypt(&reverse_plaintext).unwrap();
+        assert_eq!(responder_packet, vector_bytes("responderPacketSequence0"));
+        assert_eq!(initiator.decrypt(&responder_packet).unwrap(), reverse_plaintext);
+    }
+
 }
