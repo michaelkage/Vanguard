@@ -38,6 +38,26 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Compile release benchmark
         run: cargo bench --workspace --no-run --locked
+      - name: Build release C ABI library
+        run: cargo build -p vanguard-ffi --release --locked
+      - name: Compile and run C ABI header smoke test
+        run: |
+          cat > /tmp/vanguard_ffi_smoke.c <<'EOF'
+          #include "vanguard.h"
+          int main(void) {
+              return vanguard_abi_version() == VANGUARD_ABI_VERSION ? 0 : 1;
+          }
+          EOF
+          cc -std=c11 -Wall -Wextra -Werror \
+            -I crates/vanguard-ffi/include \
+            /tmp/vanguard_ffi_smoke.c \
+            -L target/release -Wl,-rpath,"$PWD/target/release" \
+            -lvanguard_ffi -o /tmp/vanguard_ffi_smoke
+          /tmp/vanguard_ffi_smoke
+      - name: Check Android ARM64 C ABI compilation
+        run: |
+          rustup target add aarch64-linux-android
+          cargo check -p vanguard-ffi --target aarch64-linux-android --locked
       - name: Run protocol Criterion smoke benchmarks
         run: cargo bench -p vanguard-protocol --bench event_protocol --locked -- --sample-size 10 --measurement-time 1 --warm-up-time 1 --noplot
       - name: Run wire Criterion smoke benchmarks
