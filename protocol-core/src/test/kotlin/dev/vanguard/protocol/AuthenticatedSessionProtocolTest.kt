@@ -1,6 +1,18 @@
 package dev.vanguard.protocol
 
 import java.security.KeyPair
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
+import java.util.Properties
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.Base64
@@ -649,4 +661,176 @@ class AuthenticatedSessionProtocolTest {
             responder.close()
         }
     }
+
+    @Test
+    fun `matches the shared Rust Kotlin peer session v2 interoperability vector`() {
+        val properties = Properties().apply {
+            AuthenticatedSessionProtocolTest::class.java
+                .getResourceAsStream("/peer-session-v2.properties")!!
+                .use { load(it) }
+        }
+        fun text(name: String): String = properties.getProperty(name)
+            ?: error("Missing peer-session vector field: $name")
+        fun bytes(name: String): ByteArray = Base64.getUrlDecoder().decode(text(name))
+        fun hex(value: String): ByteArray =
+            value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        fun intBytes(value: Int): ByteArray = java.nio.ByteBuffer.allocate(4).putInt(value).array()
+        fun longBytes(value: Long): ByteArray = java.nio.ByteBuffer.allocate(8).putLong(value).array()
+        fun fields(vararg values: ByteArray): ByteArray =
+            ByteArrayOutputStream().also { output ->
+                DataOutputStream(output).use { data ->
+                    values.forEach { value ->
+                        data.writeInt(value.size)
+                        data.write(value)
+                    }
+                }
+            }.toByteArray()
+
+        val provider = BouncyCastleProvider()
+        val helloFrame = bytes("helloFrame")
+        val responseFrame = bytes("responseFrame")
+        val hello = AuthenticatedSessionProtocol.decodeHelloFrame(helloFrame, provider)
+        val response = AuthenticatedSessionProtocol.decodeResponseFrame(responseFrame, provider)
+
+        assertEquals(AuthenticatedSessionProtocol.VERSION, hello.version)
+        assertEquals(text("createdAtEpochMs").toLong(), hello.createdAtEpochMs)
+        assertContentEquals(bytes("sessionId"), hello.sessionId)
+        assertContentEquals(bytes("initiatorNonce"), hello.initiatorNonce)
+        assertContentEquals(bytes("initiatorIdentitySpki"), hello.identityPublicKeySpki)
+        assertContentEquals(bytes("initiatorEphemeralSpki"), hello.ephemeralPublicKeySpki)
+        assertContentEquals(bytes("responderIdentitySpki"), response.identityPublicKeySpki)
+        assertContentEquals(bytes("responderEphemeralSpki"), response.ephemeralPublicKeySpki)
+        assertContentEquals(helloFrame, AuthenticatedSessionProtocol.encodeHelloFrame(hello, provider))
+        assertContentEquals(responseFrame, AuthenticatedSessionProtocol.encodeResponseFrame(response, provider))
+
+        val helloUnsigned = fields(
+            "VANGUARD_PEER_HELLO_V2".toByteArray(),
+            intBytes(hello.version),
+            longBytes(hello.createdAtEpochMs),
+            hello.sessionId,
+            hello.initiatorNonce,
+            hello.ephemeralPublicKeySpki,
+            hello.identityPublicKeySpki
+        )
+        val ed25519 = KeyFactory.getInstance("Ed25519", provider)
+        val initiatorPublic = ed25519.generatePublic(X509EncodedKeySpec(hello.identityPublicKeySpki))
+        val initiatorVerifier = Signature.getInstance("Ed25519", provider)
+        initiatorVerifier.initVerify(initiatorPublic)
+        initiatorVerifier.update(helloUnsigned)
+        assertTrue(initiatorVerifier.verify(hello.signature))
+        assertContentEquals(bytes("initiatorSignature"), hello.signature)
+
+        val encodedHello = fields(helloUnsigned, hello.signature)
+        val responseUnsigned = fields(
+            "VANGUARD_PEER_RESPONSE_V2".toByteArray(),
+            encodedHello,
+            intBytes(response.version),
+            response.sessionId,
+            response.initiatorNonce,
+            response.responderNonce,
+            response.ephemeralPublicKeySpki,
+            response.identityPublicKeySpki
+        )
+        val responderPublic = ed25519.generatePublic(X509EncodedKeySpec(response.identityPublicKeySpki))
+        val responderVerifier = Signature.getInstance("Ed25519", provider)
+        responderVerifier.initVerify(responderPublic)
+        responderVerifier.update(responseUnsigned)
+        assertTrue(responderVerifier.verify(response.signature))
+        assertContentEquals(bytes("responderSignature"), response.signature)
+
+        val transcript = MessageDigest.getInstance("SHA-256")
+            .digest(fields(encodedHello, responseUnsigned, response.signature))
+        assertContentEquals(bytes("transcriptHash"), transcript)
+
+        val x25519Pkcs8Prefix = hex("302e020100300506032b656e04220420")
+        val x25519 = KeyFactory.getInstance("X25519", provider)
+        val initiatorPrivate = x25519.generatePrivate(
+            PKCS8EncodedKeySpec(x25519Pkcs8Prefix + hex(text("initiatorEphemeralPrivateKey")))
+        )
+        val responderPrivate = x25519.generatePrivate(
+            PKCS8EncodedKeySpec(x25519Pkcs8Prefix + hex(text("responderEphemeralPrivateKey")))
+        )
+        val initiatorAgreement = KeyAgreement.getInstance("X25519", provider)
+        initiatorAgreement.init(initiatorPrivate)
+        initiatorAgreement.doPhase(
+            x25519.generatePublic(X509EncodedKeySpec(response.ephemeralPublicKeySpki)),
+            true
+        )
+        val initiatorShared = initiatorAgreement.generateSecret()
+        val responderAgreement = KeyAgreement.getInstance("X25519", provider)
+        responderAgreement.init(responderPrivate)
+        responderAgreement.doPhase(
+            x25519.generatePublic(X509EncodedKeySpec(hello.ephemeralPublicKeySpki)),
+            true
+        )
+        val responderShared = responderAgreement.generateSecret()
+        assertContentEquals(initiatorShared, responderShared)
+        assertContentEquals(bytes("x25519SharedSecret"), initiatorShared)
+
+        val material = AuthenticatedSessionProtocol.hkdfSha256(
+            initiatorShared,
+            transcript,
+            "VANGUARD_PEER_TRAFFIC_KEYS_V2".toByteArray(),
+            104
+        )
+        val initiatorToResponderKey = material.copyOfRange(0, 32)
+        val initiatorToResponderPrefix = material.copyOfRange(32, 36)
+        val responderToInitiatorKey = material.copyOfRange(36, 68)
+        val responderToInitiatorPrefix = material.copyOfRange(68, 72)
+        val confirmationKey = material.copyOfRange(72, 104)
+        assertContentEquals(bytes("initiatorToResponderKey"), initiatorToResponderKey)
+        assertContentEquals(bytes("initiatorToResponderNoncePrefix"), initiatorToResponderPrefix)
+        assertContentEquals(bytes("responderToInitiatorKey"), responderToInitiatorKey)
+        assertContentEquals(bytes("responderToInitiatorNoncePrefix"), responderToInitiatorPrefix)
+        assertContentEquals(bytes("confirmationKey"), confirmationKey)
+
+        fun confirmation(label: String): ByteArray =
+            Mac.getInstance("HmacSHA256").run {
+                init(SecretKeySpec(confirmationKey, "HmacSHA256"))
+                update("VANGUARD_PEER_KEY_CONFIRMATION_V1".toByteArray())
+                update(transcript)
+                doFinal(label.toByteArray())
+            }
+        assertContentEquals(bytes("initiatorConfirmation"), confirmation("initiator"))
+        assertContentEquals(bytes("responderConfirmation"), confirmation("responder"))
+        assertContentEquals(bytes("initiatorAcknowledgement"), confirmation("initiator-ack"))
+
+        fun encryptedPacket(
+            key: ByteArray,
+            prefix: ByteArray,
+            direction: String,
+            plaintext: ByteArray
+        ): ByteArray {
+            val sequence = longBytes(0)
+            val nonce = prefix + sequence
+            val aad = fields(
+                "VANGUARD_PEER_PACKET_V2".toByteArray(),
+                transcript,
+                direction.toByteArray(),
+                sequence
+            )
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+            cipher.updateAAD(aad)
+            return byteArrayOf(AuthenticatedSessionProtocol.VERSION.toByte()) + sequence + cipher.doFinal(plaintext)
+        }
+
+        val initiatorPlaintext = bytes("packetPlaintext")
+        val initiatorPacket = encryptedPacket(
+            initiatorToResponderKey,
+            initiatorToResponderPrefix,
+            "i2r",
+            initiatorPlaintext
+        )
+        assertContentEquals(bytes("initiatorPacketSequence0"), initiatorPacket)
+        val responderPlaintext = bytes("responderPacketPlaintext")
+        val responderPacket = encryptedPacket(
+            responderToInitiatorKey,
+            responderToInitiatorPrefix,
+            "r2i",
+            responderPlaintext
+        )
+        assertContentEquals(bytes("responderPacketSequence0"), responderPacket)
+    }
+
 }
