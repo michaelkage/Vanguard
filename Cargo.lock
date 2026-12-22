@@ -871,10 +871,14 @@ dependencies = [
 name = "vanguard-ffi"
 version = "0.1.0"
 dependencies = [
+ "rand_chacha",
+ "rand_core",
  "serde_json",
  "vanguard-protocol",
+ "vanguard-session",
  "vanguard-trust",
  "vanguard-wire",
+ "zeroize",
 ]
 
 [[package]]
