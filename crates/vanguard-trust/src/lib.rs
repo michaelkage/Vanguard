@@ -413,11 +413,27 @@ impl RegistrySequenceState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
 
     const FIXTURE: &str = include_str!("../../../protocol/test-vectors/author-registry-v1.json");
     const SERVER_KEY: &str = "MCowBQYDK2VwAyEAIVL40Zt5HSRFMkLhXy6rbLfP-ntqXtMAl5YOBpiB2xI";
     const CAMPUS: &str = "vanguard-test-campus";
     const NOW: u64 = 1_800_000_000_000;
+
+
+    fn verified_variant(sequence: u64, status: AuthorRegistryStatus) -> VerifiedAuthorRegistrySnapshot {
+        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let mut snapshot: AuthorRegistrySnapshot =
+            serde_json::from_value(fixture["snapshot"].clone()).unwrap();
+        snapshot.sequence = sequence;
+        snapshot.authors[0].status = status;
+
+        let signing_key = SigningKey::from_bytes(&[0x42; 32]);
+        let message = canonical_author_registry_message(&snapshot).unwrap();
+        snapshot.signature = URL_SAFE_NO_PAD.encode(signing_key.sign(message.as_bytes()).to_bytes());
+        let wire = canonical_snapshot(&snapshot).unwrap();
+        verify_snapshot(&wire, SERVER_KEY, CAMPUS, NOW, 120_000, 300_000).unwrap()
+    }
 
     fn verified_fixture() -> VerifiedAuthorRegistrySnapshot {
         let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
@@ -528,6 +544,25 @@ mod tests {
         );
         assert_eq!(state.accepted_sequence(), Some(7));
         assert!(!state.is_conflicted());
+    }
+
+    #[test]
+    fn sequence_state_blocks_equivocation_until_a_strictly_newer_snapshot() {
+        let first = verified_fixture();
+        let rollback = verified_variant(6, AuthorRegistryStatus::Active);
+        let conflict = verified_variant(7, AuthorRegistryStatus::Revoked);
+        let newer = verified_variant(8, AuthorRegistryStatus::Active);
+        let mut state = RegistrySequenceState::default();
+
+        assert_eq!(state.observe(&first), RegistrySequenceDecision::Installed);
+        assert_eq!(state.observe(&rollback), RegistrySequenceDecision::Stale);
+        assert_eq!(state.observe(&conflict), RegistrySequenceDecision::Equivocation);
+        assert!(state.is_conflicted());
+        assert_eq!(state.conflict_sequence(), Some(7));
+        assert_eq!(state.observe(&first), RegistrySequenceDecision::Equivocation);
+        assert_eq!(state.observe(&newer), RegistrySequenceDecision::ConflictResolved);
+        assert!(!state.is_conflicted());
+        assert_eq!(state.accepted_sequence(), Some(8));
     }
 
     #[test]
