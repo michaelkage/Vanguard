@@ -420,7 +420,6 @@ mod tests {
     const CAMPUS: &str = "vanguard-test-campus";
     const NOW: u64 = 1_800_000_000_000;
 
-
     fn verified_variant(
         sequence: u64,
         status: AuthorRegistryStatus,
