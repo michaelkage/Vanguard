@@ -4,12 +4,13 @@ use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use std::collections::HashSet;
 use vanguard_session::{
-    accept, begin, hkdf_sha256, HandshakeTimePolicy, IdentitySigner, ReplayGuard, SecurePeerSession,
-    SessionError, MIN_REPLAY_RETENTION_MILLIS,
+    accept, begin, hkdf_sha256, HandshakeTimePolicy, IdentitySigner, ReplayGuard,
+    SecurePeerSession, SessionError, MIN_REPLAY_RETENTION_MILLIS,
 };
 
-const ED25519_SPKI_PREFIX: [u8; 12] =
-    [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+const ED25519_SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
 
 struct BenchIdentity {
     signing_key: SigningKey,
@@ -108,15 +109,7 @@ fn session_benchmarks(criterion: &mut Criterion) {
     let salt = [0xa5; 32];
     let info = b"VANGUARD_PEER_TRAFFIC_KEYS_V2";
     criterion.bench_function("session/hkdf_sha256_104", |b| {
-        b.iter(|| {
-            hkdf_sha256(
-                black_box(&ikm),
-                black_box(&salt),
-                black_box(info),
-                104,
-            )
-            .unwrap()
-        })
+        b.iter(|| hkdf_sha256(black_box(&ikm), black_box(&salt), black_box(info), 104).unwrap())
     });
 
     criterion.bench_function("session/handshake_and_three_message_confirmation", |b| {
