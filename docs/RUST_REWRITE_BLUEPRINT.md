@@ -146,7 +146,15 @@ Implemented in `crates/vanguard-wire`:
 - Ten unit tests covering framing, fragmented input, maximum size, invalid lengths, truncation, consecutive frames and zero-copy behavior.
 - Criterion benchmarks for 1 KiB and 24 KiB encode and borrowed-prefix decode.
 
-\nImplemented in `crates/vanguard-session`:
+Implemented in `crates/vanguard-trust`:
+- Strict v1 snapshot schema with duplicate/unknown field rejection, canonical wire JSON enforcement, campus slug and safe-integer checks.
+- 8 MiB and 100,000-author bounds, strictly sorted unique Ed25519 SPKI author keys, canonical unpadded base64url signatures.
+- Domain-separated Ed25519 verification against the pinned server key, expiry/freshness/future-skew validation, and fail-closed active-author lookup.
+- In-memory sequence/equivocation state machine with rollback rejection and conflict recovery only on a strictly newer sequence. Durable persistence remains host-owned.
+- Shared fixed-seed registry vector exercised by Rust and TypeScript tests and Android instrumentation.
+- Criterion benchmarks for full snapshot verification and active-author lookup.
+
+Implemented in `crates/vanguard-session`:
 - Version-2 fixed-width hello and response codecs with the existing `VGH2` framing and big-endian field layout.
 - Ed25519-authenticated initiator and responder transcript signatures, using the existing Vanguard domain strings and length-framed transcript format.
 - Fresh X25519 ephemeral agreement, all-zero shared-secret rejection, HKDF-SHA-256 derivation of independent directional AES-256-GCM keys and nonce prefixes, plus a separate key-confirmation key.
@@ -155,9 +163,9 @@ Implemented in `crates/vanguard-wire`:
 - Caller-injected identity signer, author-trust policy, replay guard and rollback-detecting time policy. The included bounded in-memory replay guard is process-local only.
 - Zeroization of ephemeral shared secrets and session traffic secrets on close.
 - Rust unit tests cover frame round trips, transcript signature tampering, trust rejection, freshness boundaries, rollback, replay, key confirmation, bidirectional traffic, packet order and failed-tag behavior.
-- Criterion benchmark target compiles in release mode. A dedicated session smoke-benchmark step is being added to CI; no cross-runtime performance claim is made.
+- Criterion benchmark target compiles in release mode and is included in CI smoke benchmarking. No cross-runtime performance claim is made.
 
-Implemented in `crates/vanguard-trust`:\n- Strict v1 snapshot schema with duplicate/unknown field rejection, canonical wire JSON enforcement, campus slug and safe-integer checks.\n- 8 MiB and 100,000-author bounds, strictly sorted unique Ed25519 SPKI author keys, canonical unpadded base64url signatures.\n- Domain-separated Ed25519 verification against the pinned server key, expiry/freshness/future-skew validation, and fail-closed active-author lookup.\n- In-memory sequence/equivocation state machine with rollback rejection and conflict recovery only on a strictly newer sequence. Durable persistence remains host-owned.\n- Shared fixed-seed registry vector exercised by Rust and TypeScript tests and Android instrumentation.\n- Criterion benchmarks for full snapshot verification and active-author lookup.\n\n### Preliminary CI benchmark sample
+### Preliminary CI benchmark sample
 
 These are smoke measurements from GitHub-hosted Linux runners using 10 Criterion samples and a one-second measurement window. They are useful as a first Rust baseline only; the two benchmark runs may use different runner hardware, and they are not comparable to TypeScript/Kotlin or representative of Android devices.
 
@@ -178,10 +186,8 @@ The borrowed-prefix benchmark validates the four-byte header and returns a slice
 
 Not yet implemented or integrated:
 - Complete differential test vectors across TypeScript, Kotlin and Rust for all canonical JSON edge cases and the v2 authenticated-session transcript/traffic flow.
-- Rust storage or FFI crates; the Rust session crate exists but is not integrated.
+- Rust storage and FFI crates; the session crate exists but is not integrated into the Android or Expo runtime.
 - Android/iOS native linkage and live radio adapter integration.
-- Real-device transport/session validation and production backend integration.
-- Android/iOS native linkage and app integration.
 - Real-device transport/session validation and production backend integration.
 
 No claim of production readiness, end-to-end encrypted messaging, physical-device interoperability, or measured performance improvement is made by this blueprint.
