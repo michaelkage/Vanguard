@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 use thiserror::Error;
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const VERSION: u32 = 2;
 pub const MAX_PACKET_BYTES: usize = 24 * 1024;
@@ -274,7 +274,7 @@ impl PendingInitiatorHandshake {
             .ephemeral_private_key
             .take()
             .ok_or(SessionError::InvalidState)?;
-        let shared_secret = agree(&ephemeral, &response.ephemeral_public_key_spki)?;
+        let shared_secret = Zeroizing::new(agree(&ephemeral, &response.ephemeral_public_key_spki)?);
         let transcript = transcript_hash(&self.hello, response)?;
         derive_session(
             &shared_secret,
@@ -409,10 +409,10 @@ where
         signature,
     };
 
-    let shared_secret = agree(
+    let shared_secret = Zeroizing::new(agree(
         &ephemeral_private_key,
         &candidate_hello.ephemeral_public_key_spki,
-    )?;
+    )?);
     let transcript = transcript_hash(candidate_hello, &response)?;
     let session = derive_session(
         &shared_secret,
