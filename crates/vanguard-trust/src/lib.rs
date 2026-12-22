@@ -421,7 +421,10 @@ mod tests {
     const NOW: u64 = 1_800_000_000_000;
 
 
-    fn verified_variant(sequence: u64, status: AuthorRegistryStatus) -> VerifiedAuthorRegistrySnapshot {
+    fn verified_variant(
+        sequence: u64,
+        status: AuthorRegistryStatus,
+    ) -> VerifiedAuthorRegistrySnapshot {
         let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         let mut snapshot: AuthorRegistrySnapshot =
             serde_json::from_value(fixture["snapshot"].clone()).unwrap();
@@ -430,7 +433,8 @@ mod tests {
 
         let signing_key = SigningKey::from_bytes(&[0x42; 32]);
         let message = canonical_author_registry_message(&snapshot).unwrap();
-        snapshot.signature = URL_SAFE_NO_PAD.encode(signing_key.sign(message.as_bytes()).to_bytes());
+        snapshot.signature =
+            URL_SAFE_NO_PAD.encode(signing_key.sign(message.as_bytes()).to_bytes());
         let wire = canonical_snapshot(&snapshot).unwrap();
         verify_snapshot(&wire, SERVER_KEY, CAMPUS, NOW, 120_000, 300_000).unwrap()
     }
@@ -556,11 +560,20 @@ mod tests {
 
         assert_eq!(state.observe(&first), RegistrySequenceDecision::Installed);
         assert_eq!(state.observe(&rollback), RegistrySequenceDecision::Stale);
-        assert_eq!(state.observe(&conflict), RegistrySequenceDecision::Equivocation);
+        assert_eq!(
+            state.observe(&conflict),
+            RegistrySequenceDecision::Equivocation
+        );
         assert!(state.is_conflicted());
         assert_eq!(state.conflict_sequence(), Some(7));
-        assert_eq!(state.observe(&first), RegistrySequenceDecision::Equivocation);
-        assert_eq!(state.observe(&newer), RegistrySequenceDecision::ConflictResolved);
+        assert_eq!(
+            state.observe(&first),
+            RegistrySequenceDecision::Equivocation
+        );
+        assert_eq!(
+            state.observe(&newer),
+            RegistrySequenceDecision::ConflictResolved
+        );
         assert!(!state.is_conflicted());
         assert_eq!(state.accepted_sequence(), Some(8));
     }
