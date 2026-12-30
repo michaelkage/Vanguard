@@ -17,7 +17,7 @@ use zeroize::Zeroize;
 
 pub const VG_SESSION_KEY_BYTES: usize = 32;
 pub const VG_SESSION_IDENTITY_KEY_BYTES: usize = 44;
-const RESPONSE_FRAME_BYTES: usize = 4 + 241;
+const RESPONSE_FRAME_BYTES: usize = 241;
 
 pub type VgSignCallback = unsafe extern "C" fn(
     context: *mut c_void,
@@ -588,8 +588,8 @@ mod tests {
     const ED25519_SPKI_PREFIX: [u8; 12] = [
         0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
     ];
-    const HELLO_FRAME_LEN: usize = 4 + 217;
-    const RESPONSE_FRAME_LEN: usize = 4 + 241;
+    const HELLO_FRAME_LEN: usize = 217;
+    const RESPONSE_FRAME_LEN: usize = 241;
 
     struct TestHost {
         signing_key: SigningKey,
