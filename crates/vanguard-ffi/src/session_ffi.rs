@@ -356,7 +356,9 @@ pub unsafe extern "C" fn vanguard_session_accept_hello(
         &mut rng,
     ) {
         Ok(value) => value,
-        Err(_) if clock_failed.load(Ordering::Acquire) || sign_failed.load(Ordering::Acquire) => return VG_CALLBACK_FAILED,
+        Err(_) if clock_failed.load(Ordering::Acquire) || sign_failed.load(Ordering::Acquire) => {
+            return VG_CALLBACK_FAILED
+        }
         Err(_) => return VG_INVALID_ARGUMENT,
     };
     if clock_failed.get() || sign_failed.load(Ordering::Acquire) {
