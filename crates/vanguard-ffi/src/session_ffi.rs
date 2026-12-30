@@ -577,7 +577,6 @@ pub unsafe extern "C" fn vanguard_session_free(session: *mut VgSession) {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
