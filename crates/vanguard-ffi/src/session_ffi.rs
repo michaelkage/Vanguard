@@ -3,7 +3,8 @@
 use crate::{VG_BUFFER_TOO_SMALL, VG_CALLBACK_FAILED, VG_INVALID_ARGUMENT, VG_NULL_POINTER, VG_OK};
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::ffi::c_void;
 use std::ptr;
 use std::rc::Rc;
@@ -56,7 +57,7 @@ pub struct VgHostCallbacks {
     pub claim_replay: Option<VgReplayClaimCallback>,
 }
 
-struct CallbackIdentity(VgIdentityCallbacks, Rc<Cell<bool>>);
+struct CallbackIdentity(VgIdentityCallbacks, Arc<AtomicBool>);
 
 impl IdentitySigner for CallbackIdentity {
     fn public_key_spki(&self) -> [u8; VG_SESSION_IDENTITY_KEY_BYTES] {
@@ -76,7 +77,7 @@ impl IdentitySigner for CallbackIdentity {
         };
         if status != VG_OK {
             signature.zeroize();
-            self.1.set(true);
+            self.1.store(true, Ordering::Release);
             return Err(SessionError::IdentitySigningFailed);
         }
         Ok(signature)
@@ -112,17 +113,18 @@ impl ReplayGuard for CallbackReplay {
     }
 }
 
-type HostTimePolicy = HandshakeTimePolicy<Box<dyn FnMut() -> u64>>;
+type HostTimePolicy = HandshakeTimePolicy<Box<dyn FnMut() -> u64 + Send>>;
 
-fn make_time_policy(host: VgHostCallbacks) -> Result<(HostTimePolicy, Rc<Cell<bool>>), i32> {
+fn make_time_policy(host: VgHostCallbacks) -> Result<(HostTimePolicy, Arc<AtomicBool>), i32> {
     let callback = host.clock.ok_or(VG_INVALID_ARGUMENT)?;
-    let failed = Rc::new(Cell::new(false));
-    let failed_in_clock = Rc::clone(&failed);
-    let clock: Box<dyn FnMut() -> u64> = Box::new(move || {
+    let failed = Arc::new(AtomicBool::new(false));
+    let failed_in_clock = Arc::clone(&failed);
+    let context = host.context as usize;
+    let clock: Box<dyn FnMut() -> u64 + Send> = Box::new(move || {
         let mut now = 0_u64;
-        let status = unsafe { callback(host.context, &mut now) };
+        let status = unsafe { callback(context as *mut c_void, &mut now) };
         if status != VG_OK {
-            failed_in_clock.set(true);
+            failed_in_clock.store(true, Ordering::Release);
             0
         } else {
             now
@@ -171,11 +173,44 @@ fn valid_host(host: *const VgHostCallbacks) -> Result<VgHostCallbacks, i32> {
     Ok(value)
 }
 
+#[derive(Clone, Copy)]
+struct StoredHostCallbacks {
+    context: usize,
+    clock: Option<VgClockCallback>,
+    random: Option<VgRandomCallback>,
+    is_trusted: Option<VgTrustCallback>,
+    claim_replay: Option<VgReplayClaimCallback>,
+}
+
+impl From<VgHostCallbacks> for StoredHostCallbacks {
+    fn from(value: VgHostCallbacks) -> Self {
+        Self {
+            context: value.context as usize,
+            clock: value.clock,
+            random: value.random,
+            is_trusted: value.is_trusted,
+            claim_replay: value.claim_replay,
+        }
+    }
+}
+
+impl StoredHostCallbacks {
+    fn as_abi(self) -> VgHostCallbacks {
+        VgHostCallbacks {
+            context: self.context as *mut c_void,
+            clock: self.clock,
+            random: self.random,
+            is_trusted: self.is_trusted,
+            claim_replay: self.claim_replay,
+        }
+    }
+}
+
 pub struct VgPendingHandshake {
     pending: Option<PendingInitiatorHandshake>,
-    time: HandshakeTimePolicy<Box<dyn FnMut() -> u64>>,
-    clock_failed: Rc<Cell<bool>>,
-    host: VgHostCallbacks,
+    time: HostTimePolicy,
+    clock_failed: Arc<AtomicBool>,
+    host: StoredHostCallbacks,
 }
 
 pub struct VgSession {
@@ -210,14 +245,14 @@ pub unsafe extern "C" fn vanguard_session_begin(
         Ok(value) => value,
         Err(status) => return status,
     };
-    let sign_failed = Rc::new(Cell::new(false));
+    let sign_failed = Arc::new(AtomicBool::new(false));
     let pending = match begin(
-        &CallbackIdentity(identity, Rc::clone(&sign_failed)),
+        &CallbackIdentity(identity, Arc::clone(&sign_failed)),
         &mut time,
         &mut rng,
     ) {
         Ok(value) => value,
-        Err(_) if clock_failed.get() || sign_failed.get() => return VG_CALLBACK_FAILED,
+        Err(_) if clock_failed.load(Ordering::Acquire) || sign_failed.load(Ordering::Acquire) => return VG_CALLBACK_FAILED,
         Err(_) => return VG_INVALID_ARGUMENT,
     };
     if clock_failed.get() {
@@ -227,7 +262,7 @@ pub unsafe extern "C" fn vanguard_session_begin(
         pending: Some(pending),
         time,
         clock_failed,
-        host,
+        host: StoredHostCallbacks::from(host),
     });
     unsafe { out_pending.write(Box::into_raw(handle)) };
     VG_OK
@@ -371,11 +406,11 @@ pub unsafe extern "C" fn vanguard_session_pending_complete(
     };
     let session = match pending_handshake.complete(
         &response,
-        &CallbackTrust(handle.host),
+        &CallbackTrust(handle.host.as_abi()),
         &mut handle.time,
     ) {
-        Ok(value) if !handle.clock_failed.get() => value,
-        Err(_) if handle.clock_failed.get() => return VG_CALLBACK_FAILED,
+        Ok(value) if !handle.clock_failed.load(Ordering::Acquire) => value,
+        Err(_) if handle.clock_failed.load(Ordering::Acquire) => return VG_CALLBACK_FAILED,
         Err(_) => return VG_INVALID_ARGUMENT,
         Ok(_) => return VG_CALLBACK_FAILED,
     };
@@ -700,6 +735,13 @@ mod tests {
                 claim_replay: Some(claim_replay),
             },
         )
+    }
+
+    #[test]
+    fn opaque_c_handles_are_send_for_serialized_native_thread_handoffs() {
+        fn assert_send<T: Send>() {}
+        assert_send::<VgPendingHandshake>();
+        assert_send::<VgSession>();
     }
 
     #[test]
