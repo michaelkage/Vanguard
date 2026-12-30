@@ -361,7 +361,7 @@ pub unsafe extern "C" fn vanguard_session_accept_hello(
         }
         Err(_) => return VG_INVALID_ARGUMENT,
     };
-    if clock_failed.get() || sign_failed.load(Ordering::Acquire) {
+    if clock_failed.load(Ordering::Acquire) || sign_failed.load(Ordering::Acquire) {
         return VG_CALLBACK_FAILED;
     }
     let response = match encode_response_frame(&result.response) {
