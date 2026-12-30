@@ -26,7 +26,8 @@ enum {
 };
 
 
-/* Host-owned callbacks. The context must remain valid until every handle is freed. */
+/* Host-owned callbacks. Identity context is borrowed during the call. For an
+ * initiator, host context remains borrowed by the pending handle until complete/free. */
 typedef struct VgIdentityCallbacks {
     void *context;
     uint8_t public_key_spki[44];
