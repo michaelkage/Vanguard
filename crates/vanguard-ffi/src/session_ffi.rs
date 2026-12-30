@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::ffi::c_void;
 use std::ptr;
-use std::rc::Rc;
 use vanguard_session::{
     accept, begin, decode_hello_frame, decode_response_frame, encode_hello_frame,
     encode_response_frame, AuthorTrustPolicy, HandshakeTimePolicy, IdentitySigner,
@@ -255,7 +254,7 @@ pub unsafe extern "C" fn vanguard_session_begin(
         Err(_) if clock_failed.load(Ordering::Acquire) || sign_failed.load(Ordering::Acquire) => return VG_CALLBACK_FAILED,
         Err(_) => return VG_INVALID_ARGUMENT,
     };
-    if clock_failed.get() {
+    if clock_failed.load(Ordering::Acquire) {
         return VG_CALLBACK_FAILED;
     }
     let handle = Box::new(VgPendingHandshake {
@@ -345,17 +344,17 @@ pub unsafe extern "C" fn vanguard_session_accept_hello(
         Err(status) => return status,
     };
     let mut replay = CallbackReplay(host);
-    let sign_failed = Rc::new(Cell::new(false));
+    let sign_failed = Arc::new(AtomicBool::new(false));
     let result = match accept(
         &hello,
-        &CallbackIdentity(identity, Rc::clone(&sign_failed)),
+        &CallbackIdentity(identity, Arc::clone(&sign_failed)),
         &CallbackTrust(host),
         &mut replay,
         &mut time,
         &mut rng,
     ) {
         Ok(value) => value,
-        Err(_) if clock_failed.get() || sign_failed.get() => return VG_CALLBACK_FAILED,
+        Err(_) if clock_failed.get() || sign_failed.load(Ordering::Acquire) => return VG_CALLBACK_FAILED,
         Err(_) => return VG_INVALID_ARGUMENT,
     };
     if clock_failed.get() || sign_failed.get() {
