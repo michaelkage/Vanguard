@@ -567,3 +567,358 @@ pub unsafe extern "C" fn vanguard_session_free(session: *mut VgSession) {
         drop(unsafe { Box::from_raw(session) });
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use rand_core::{RngCore, SeedableRng};
+    use rand_chacha::ChaCha20Rng;
+    use std::collections::HashSet;
+
+    const ED25519_SPKI_PREFIX: [u8; 12] = [
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+    ];
+    const HELLO_FRAME_LEN: usize = 4 + 217;
+    const RESPONSE_FRAME_LEN: usize = 4 + 241;
+
+    struct TestHost {
+        signing_key: SigningKey,
+        rng: ChaCha20Rng,
+        replay_claims: HashSet<([u8; 16], [u8; 32])>,
+        now_ms: u64,
+    }
+
+    impl TestHost {
+        fn new(identity_seed: [u8; 32], random_seed: [u8; 32]) -> Self {
+            Self {
+                signing_key: SigningKey::from_bytes(&identity_seed),
+                rng: ChaCha20Rng::from_seed(random_seed),
+                replay_claims: HashSet::new(),
+                now_ms: 1_000_000,
+            }
+        }
+
+        fn public_key_spki(&self) -> [u8; VG_SESSION_IDENTITY_KEY_BYTES] {
+            let mut output = [0_u8; VG_SESSION_IDENTITY_KEY_BYTES];
+            output[..12].copy_from_slice(&ED25519_SPKI_PREFIX);
+            output[12..].copy_from_slice(&self.signing_key.verifying_key().to_bytes());
+            output
+        }
+    }
+
+    unsafe extern "C" fn sign(
+        context: *mut c_void,
+        message: *const u8,
+        message_len: usize,
+        signature_out: *mut u8,
+    ) -> i32 {
+        if context.is_null() || signature_out.is_null() || (message_len > 0 && message.is_null()) {
+            return VG_NULL_POINTER;
+        }
+        let host = unsafe { &*(context.cast::<TestHost>()) };
+        let message = if message_len == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(message, message_len) }
+        };
+        let signature = host.signing_key.sign(message).to_bytes();
+        unsafe { ptr::copy_nonoverlapping(signature.as_ptr(), signature_out, signature.len()) };
+        VG_OK
+    }
+
+    unsafe extern "C" fn clock(context: *mut c_void, output: *mut u64) -> i32 {
+        if context.is_null() || output.is_null() {
+            return VG_NULL_POINTER;
+        }
+        let host = unsafe { &*(context.cast::<TestHost>()) };
+        unsafe { output.write(host.now_ms) };
+        VG_OK
+    }
+
+    unsafe extern "C" fn random(
+        context: *mut c_void,
+        output: *mut u8,
+        output_len: usize,
+    ) -> i32 {
+        if context.is_null() || (output_len > 0 && output.is_null()) {
+            return VG_NULL_POINTER;
+        }
+        let host = unsafe { &mut *(context.cast::<TestHost>()) };
+        if output_len > 0 {
+            let output = unsafe { std::slice::from_raw_parts_mut(output, output_len) };
+            host.rng.fill_bytes(output);
+        }
+        VG_OK
+    }
+
+    unsafe extern "C" fn is_trusted(context: *mut c_void, _key: *const u8) -> u8 {
+        if context.is_null() {
+            0
+        } else {
+            1
+        }
+    }
+
+    unsafe extern "C" fn claim_replay(
+        context: *mut c_void,
+        session_id: *const u8,
+        nonce: *const u8,
+        _retention_ms: u64,
+    ) -> u8 {
+        if context.is_null() || session_id.is_null() || nonce.is_null() {
+            return 0;
+        }
+        let host = unsafe { &mut *(context.cast::<TestHost>()) };
+        let mut id = [0_u8; 16];
+        let mut initiator_nonce = [0_u8; 32];
+        unsafe {
+            ptr::copy_nonoverlapping(session_id, id.as_mut_ptr(), id.len());
+            ptr::copy_nonoverlapping(nonce, initiator_nonce.as_mut_ptr(), initiator_nonce.len());
+        }
+        u8::from(host.replay_claims.insert((id, initiator_nonce)))
+    }
+
+    fn callbacks(host: &mut TestHost) -> (VgIdentityCallbacks, VgHostCallbacks) {
+        let context = (host as *mut TestHost).cast::<c_void>();
+        (
+            VgIdentityCallbacks {
+                context,
+                public_key_spki: host.public_key_spki(),
+                sign: Some(sign),
+            },
+            VgHostCallbacks {
+                context,
+                clock: Some(clock),
+                random: Some(random),
+                is_trusted: Some(is_trusted),
+                claim_replay: Some(claim_replay),
+            },
+        )
+    }
+
+    #[test]
+    fn opaque_c_handles_complete_handshake_and_gate_traffic() {
+        let mut initiator_host = TestHost::new([0x11; 32], [0x31; 32]);
+        let mut responder_host = TestHost::new([0x22; 32], [0x42; 32]);
+        let (initiator_identity, initiator_callbacks) = callbacks(&mut initiator_host);
+        let (responder_identity, responder_callbacks) = callbacks(&mut responder_host);
+
+        let mut pending = ptr::null_mut();
+        assert_eq!(
+            unsafe {
+                vanguard_session_begin(
+                    &initiator_identity,
+                    &initiator_callbacks,
+                    &mut pending,
+                )
+            },
+            VG_OK
+        );
+        assert!(!pending.is_null());
+
+        let mut hello = [0_u8; HELLO_FRAME_LEN];
+        let mut hello_len = 0;
+        assert_eq!(
+            unsafe {
+                vanguard_session_pending_hello(
+                    pending,
+                    hello.as_mut_ptr(),
+                    hello.len(),
+                    &mut hello_len,
+                )
+            },
+            VG_OK
+        );
+        assert_eq!(hello_len, HELLO_FRAME_LEN);
+
+        let mut response = [0_u8; RESPONSE_FRAME_LEN];
+        let mut response_len = 0;
+        let mut responder = ptr::null_mut();
+        assert_eq!(
+            unsafe {
+                vanguard_session_accept_hello(
+                    &responder_identity,
+                    &responder_callbacks,
+                    hello.as_ptr(),
+                    hello_len,
+                    response.as_mut_ptr(),
+                    response.len(),
+                    &mut response_len,
+                    &mut responder,
+                )
+            },
+            VG_OK
+        );
+        assert_eq!(response_len, RESPONSE_FRAME_LEN);
+        assert!(!responder.is_null());
+
+        let mut initiator = ptr::null_mut();
+        let mut initiator_proof = [0_u8; VG_SESSION_KEY_BYTES];
+        assert_eq!(
+            unsafe {
+                vanguard_session_pending_complete(
+                    pending,
+                    response.as_ptr(),
+                    response_len,
+                    &mut initiator,
+                    initiator_proof.as_mut_ptr(),
+                )
+            },
+            VG_OK
+        );
+        assert!(!initiator.is_null());
+
+        let mut responder_proof = [0_u8; VG_SESSION_KEY_BYTES];
+        assert_eq!(
+            unsafe {
+                vanguard_session_accept_initiator_confirmation(
+                    responder,
+                    initiator_proof.as_ptr(),
+                    responder_proof.as_mut_ptr(),
+                )
+            },
+            VG_OK
+        );
+
+        let mut acknowledgement = [0_u8; VG_SESSION_KEY_BYTES];
+        assert_eq!(
+            unsafe {
+                vanguard_session_accept_responder_confirmation(
+                    initiator,
+                    responder_proof.as_ptr(),
+                    acknowledgement.as_mut_ptr(),
+                )
+            },
+            VG_OK
+        );
+
+        let plaintext = *b"hello";
+        let mut packet = [0_u8; 64];
+        let mut packet_len = 0;
+        assert_eq!(
+            unsafe {
+                vanguard_session_encrypt(
+                    initiator,
+                    plaintext.as_ptr(),
+                    plaintext.len(),
+                    packet.as_mut_ptr(),
+                    packet.len(),
+                    &mut packet_len,
+                )
+            },
+            VG_INVALID_ARGUMENT,
+            "initiator traffic must remain disabled before transport delivery"
+        );
+
+        assert_eq!(
+            unsafe { vanguard_session_mark_confirmation_sent(initiator) },
+            VG_OK
+        );
+        assert_eq!(
+            unsafe {
+                vanguard_session_accept_confirmation_ack(responder, acknowledgement.as_ptr())
+            },
+            VG_OK
+        );
+
+        let mut too_small = [0_u8; 1];
+        assert_eq!(
+            unsafe {
+                vanguard_session_encrypt(
+                    initiator,
+                    plaintext.as_ptr(),
+                    plaintext.len(),
+                    too_small.as_mut_ptr(),
+                    too_small.len(),
+                    &mut packet_len,
+                )
+            },
+            VG_BUFFER_TOO_SMALL
+        );
+        assert_eq!(
+            unsafe {
+                vanguard_session_encrypt(
+                    initiator,
+                    plaintext.as_ptr(),
+                    plaintext.len(),
+                    packet.as_mut_ptr(),
+                    packet.len(),
+                    &mut packet_len,
+                )
+            },
+            VG_OK
+        );
+        assert_eq!(u64::from_be_bytes(packet[1..9].try_into().unwrap()), 0);
+
+        let mut too_small_plaintext = [0_u8; 4];
+        let mut recovered_len = 0;
+        assert_eq!(
+            unsafe {
+                vanguard_session_decrypt(
+                    responder,
+                    packet.as_ptr(),
+                    packet_len,
+                    too_small_plaintext.as_mut_ptr(),
+                    too_small_plaintext.len(),
+                    &mut recovered_len,
+                )
+            },
+            VG_BUFFER_TOO_SMALL
+        );
+        let mut recovered = [0_u8; 5];
+        assert_eq!(
+            unsafe {
+                vanguard_session_decrypt(
+                    responder,
+                    packet.as_ptr(),
+                    packet_len,
+                    recovered.as_mut_ptr(),
+                    recovered.len(),
+                    &mut recovered_len,
+                )
+            },
+            VG_OK
+        );
+        assert_eq!(&recovered, &plaintext);
+
+        let reply = *b"world";
+        let mut reply_packet = [0_u8; 64];
+        let mut reply_len = 0;
+        assert_eq!(
+            unsafe {
+                vanguard_session_encrypt(
+                    responder,
+                    reply.as_ptr(),
+                    reply.len(),
+                    reply_packet.as_mut_ptr(),
+                    reply_packet.len(),
+                    &mut reply_len,
+                )
+            },
+            VG_OK
+        );
+        let mut reply_output = [0_u8; 5];
+        assert_eq!(
+            unsafe {
+                vanguard_session_decrypt(
+                    initiator,
+                    reply_packet.as_ptr(),
+                    reply_len,
+                    reply_output.as_mut_ptr(),
+                    reply_output.len(),
+                    &mut recovered_len,
+                )
+            },
+            VG_OK
+        );
+        assert_eq!(&reply_output, &reply);
+
+        unsafe {
+            vanguard_session_pending_free(pending);
+            vanguard_session_free(initiator);
+            vanguard_session_free(responder);
+        }
+    }
+}
