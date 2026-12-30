@@ -23,7 +23,7 @@ Header: `crates/vanguard-ffi/include/vanguard.h`.
 - No NUL terminator is appended to byte outputs.
 - No Rust-owned byte buffer, Rust slice, or borrowed pointer is returned to the host. Opaque handles are allocated and freed only through paired ABI lifecycle functions.
 - Frame-prefix decode returns offset, payload length and consumed byte count relative to the input buffer.
-- The caller owns synchronization and lifetime of all pointers and context.
+- The caller owns synchronization and pointer lifetime. Calls on one handle must be serialized and remain on one native thread. Identity callback context is borrowed only for the synchronous `begin` or `accept_hello` call. Host callback context is borrowed for the synchronous `accept_hello` call and, for an initiator pending handle, remains valid until `pending_complete` or `pending_free`. A completed `VgSession` does not retain callback contexts.
 
 The C ABI checks null pointers and protocol-specific size ceilings, but it cannot prove that a non-null pointer actually references accessible memory. Passing an invalid pointer or an undersized output allocation is a caller memory-safety violation.
 
@@ -50,14 +50,14 @@ The C ABI checks null pointers and protocol-specific size ceilings, but it canno
 - Registry verification requires the server public key to be pinned by the host. Never trust a public key supplied by the snapshot itself.
 - Registry monotonic sequence, same-sequence equivocation detection, durable replay claims and rollback-aware time persistence remain platform-owned until an explicit state-storage ABI is designed.
 - The ABI exposes opaque peer-session handles, but never traffic keys or identity private keys. Handles must be serialized by the host; concurrent calls on one handle are unsupported.
-- The host callback context must outlive every pending/session handle that can invoke it. Free handles before releasing callback context.
+- An initiator pending handle retains the host callback context for its later clock and trust callbacks. Keep that context alive until `pending_complete` or `pending_free`; completed session handles do not retain callback contexts.
 - The identity `sign` callback must use the Android Keystore-backed key. The C ABI only receives the public SPKI and asks the host to sign transcript bytes.
 - The host `random` callback must fill the complete 32-byte seed with cryptographically secure random bytes or return failure. Rust expands it with ChaCha20Rng; callback failure is fail-closed.
 - The host `clock` callback must return trusted epoch milliseconds. Callback failure aborts the handshake.
 - `is_trusted` must check the host's current verified author registry. `claim_replay` must atomically and durably claim `(session_id, initiator_nonce)` for at least the supplied retention period. Returning zero rejects.
 - The initiator must not call `vanguard_session_mark_confirmation_sent` until the transport reports delivery of its final confirmation acknowledgement. A local queue/write acceptance is not remote delivery.
 - The responder enables traffic only after it verifies that final acknowledgement.
-- Calls on one handle must be serialized. Never use a handle after its matching `*_free` call.
+- Calls on one handle must be serialized on the same native thread. Never use a handle after its matching `*_free` call.
 - Do not route private keys, traffic keys, trust booleans, or session secrets through JavaScript.
 
 ## Native integration sequence
@@ -68,4 +68,4 @@ The C ABI checks null pointers and protocol-specific size ceilings, but it canno
 4. Add Android instrumentation tests that invoke the actual loaded native library and compare results against the Kotlin/TypeScript fixtures.
 5. Only after that, add a typed Expo module facade. JavaScript must receive public results and bounded byte payloads, never native key material.
 
-The C ABI is not yet called from JNI, no native Android library has yet been loaded by the app, and no physical-device ABI validation is claimed.
+The C ABI has a deterministic two-peer integration test that exercises the exported handshake, confirmation and packet functions, including output-buffer sequence preservation. It is not yet called from JNI, no native Android library has yet been loaded by the app, and no physical-device ABI validation is claimed.
