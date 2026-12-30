@@ -11,6 +11,9 @@ if (registryServerPublicKey && !(registryServerPublicKey ==~ /[A-Za-z0-9_-]{59}/
   throw new GradleException('vanguardRegistryServerPublicKey must be a 59-character unpadded base64url Ed25519 SPKI key')
 }
 
+def vanguardRepoRoot = project.file('../../../').canonicalFile
+def rustJniLibsDir = file("$buildDir/generated/vanguardRustJniLibs")
+
 android {
   namespace 'dev.vanguard.identity'
   buildFeatures {
@@ -18,6 +21,7 @@ android {
   }
   sourceSets {
     main.java.srcDir('../../../protocol-core/src/main/kotlin')
+    main.jniLibs.srcDir(rustJniLibsDir)
     androidTest.assets.srcDir('../../../protocol/test-vectors')
   }
   defaultConfig {
@@ -26,6 +30,27 @@ android {
     consumerProguardFiles 'consumer-rules.pro'
     buildConfigField 'String', 'VANGUARD_REGISTRY_SERVER_PUBLIC_KEY', "\"\${registryServerPublicKey}\""
   }
+}
+
+tasks.register('buildVanguardRustAndroid', Exec) {
+  group = 'build'
+  description = 'Builds the Vanguard Rust C ABI for Android ARM64 and x86_64.'
+  workingDir vanguardRepoRoot
+  commandLine(
+    'cargo', 'ndk',
+    '-t', 'arm64-v8a',
+    '-t', 'x86_64',
+    '-o', rustJniLibsDir.absolutePath,
+    'build',
+    '--manifest-path', new File(vanguardRepoRoot, 'Cargo.toml').absolutePath,
+    '-p', 'vanguard-ffi',
+    '--release',
+    '--locked'
+  )
+}
+
+tasks.named('preBuild').configure {
+  dependsOn(tasks.named('buildVanguardRustAndroid'))
 }
 
 dependencies {

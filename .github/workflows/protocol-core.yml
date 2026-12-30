@@ -71,13 +71,23 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
 
-      - name: Install Android SDK 37.0
-        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+      - name: Install Android SDK 37.0 and NDK
+        run: |
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" "ndk;28.0.13004108"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
 
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund

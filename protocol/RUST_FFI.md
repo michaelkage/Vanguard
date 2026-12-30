@@ -1,16 +1,20 @@
 # Vanguard C ABI v1
 
-Status: implemented as a host-buildable Rust cdylib/staticlib with a checked-in C header. Android ARM64 target compilation and a native C link smoke test are enforced by the Rust CI workflow. The peer-session v2 opaque-handle C API is implemented; JNI/Expo wiring is still pending.
+Status: implemented as a host-buildable Rust cdylib/staticlib with a checked-in C header. Android ARM64 and x86_64 libraries are now built and packaged by the identity module's Gradle pre-build task; an instrumentation smoke test loads the packaged library on the emulator. The peer-session v2 opaque-handle C API is implemented; JNI calls and Expo session wiring are still pending.
 
 ## Build artifacts
 
 The crate is `crates/vanguard-ffi`.
 
+Host build:
+
 ```sh
 cargo build -p vanguard-ffi --release --locked
 ```
 
-The release build emits `libvanguard_ffi.so` and `libvanguard_ffi.a` on Linux. Android builds should use the same crate with the appropriate Rust target and Android NDK linker configuration. The first CI cross-target gate is compile-only for `aarch64-linux-android`; it does not claim a packaged Android application or device validation.
+Android build prerequisites: Rust stable, Android SDK/NDK, and `cargo-ndk` (`cargo install cargo-ndk --locked`). The `modules/vanguard-identity/android` Gradle pre-build task compiles `arm64-v8a` and `x86_64` shared libraries and packages them under the module's generated `jniLibs` directory. The Android instrumentation suite verifies that the current device ABI can load `libvanguard_ffi.so`.
+
+The packaging check proves that the library is present and loadable. It does not yet prove that Kotlin can call the C ABI: JNI bindings, callback adapters, and session integration remain the next steps. The Rust CI workflow also performs a direct Android ARM64 compile-only check.
 
 Header: `crates/vanguard-ffi/include/vanguard.h`.
 
@@ -62,10 +66,10 @@ The C ABI checks null pointers and protocol-specific size ceilings, but it canno
 
 ## Native integration sequence
 
-1. Build the Rust library for the target Android ABI and package it with the native module.
+1. Build and package the Rust library for each supported Android ABI. **Implemented for ARM64 and x86_64; emulator load smoke test added.**
 2. Add a thin JNI adapter that validates Java byte-array sizes before pinning/copying and maps status codes to typed Kotlin errors.
 3. Implement JNI callbacks backed by Android Keystore signing, the persisted clock, verified trust registry, durable replay storage and a CSPRNG. Keep those state stores in Kotlin; Rust owns the cryptographic session state.
 4. Add Android instrumentation tests that invoke the actual loaded native library and compare results against the Kotlin/TypeScript fixtures.
 5. Only after that, add a typed Expo module facade. JavaScript must receive public results and bounded byte payloads, never native key material.
 
-The C ABI has a deterministic two-peer integration test that exercises the exported handshake, confirmation and packet functions, including output-buffer sequence preservation. It is not yet called from JNI, no native Android library has yet been loaded by the app, and no physical-device ABI validation is claimed.
+The C ABI has a deterministic two-peer integration test that exercises the exported handshake, confirmation and packet functions, including output-buffer sequence preservation. It is packaged into the Android app but not yet called from JNI. No physical-device radio/session validation is claimed.
