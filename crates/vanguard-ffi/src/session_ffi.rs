@@ -56,7 +56,7 @@ pub struct VgHostCallbacks {
     pub claim_replay: Option<VgReplayClaimCallback>,
 }
 
-struct CallbackIdentity(VgIdentityCallbacks);
+struct CallbackIdentity(VgIdentityCallbacks, Rc<Cell<bool>>);
 
 impl IdentitySigner for CallbackIdentity {
     fn public_key_spki(&self) -> [u8; VG_SESSION_IDENTITY_KEY_BYTES] {
@@ -76,6 +76,7 @@ impl IdentitySigner for CallbackIdentity {
         };
         if status != VG_OK {
             signature.zeroize();
+            self.1.set(true);
             return Err(SessionError::IdentitySigningFailed);
         }
         Ok(signature)
@@ -209,9 +210,14 @@ pub unsafe extern "C" fn vanguard_session_begin(
         Ok(value) => value,
         Err(status) => return status,
     };
-    let pending = match begin(&CallbackIdentity(identity), &mut time, &mut rng) {
+    let sign_failed = Rc::new(Cell::new(false));
+    let pending = match begin(
+        &CallbackIdentity(identity, Rc::clone(&sign_failed)),
+        &mut time,
+        &mut rng,
+    ) {
         Ok(value) => value,
-        Err(_) if clock_failed.get() => return VG_CALLBACK_FAILED,
+        Err(_) if clock_failed.get() || sign_failed.get() => return VG_CALLBACK_FAILED,
         Err(_) => return VG_INVALID_ARGUMENT,
     };
     if clock_failed.get() {
@@ -304,19 +310,20 @@ pub unsafe extern "C" fn vanguard_session_accept_hello(
         Err(status) => return status,
     };
     let mut replay = CallbackReplay(host);
+    let sign_failed = Rc::new(Cell::new(false));
     let result = match accept(
         &hello,
-        &CallbackIdentity(identity),
+        &CallbackIdentity(identity, Rc::clone(&sign_failed)),
         &CallbackTrust(host),
         &mut replay,
         &mut time,
         &mut rng,
     ) {
         Ok(value) => value,
-        Err(_) if clock_failed.get() => return VG_CALLBACK_FAILED,
+        Err(_) if clock_failed.get() || sign_failed.get() => return VG_CALLBACK_FAILED,
         Err(_) => return VG_INVALID_ARGUMENT,
     };
-    if clock_failed.get() {
+    if clock_failed.get() || sign_failed.get() {
         return VG_CALLBACK_FAILED;
     }
     let response = match encode_response_frame(&result.response) {
@@ -368,7 +375,9 @@ pub unsafe extern "C" fn vanguard_session_pending_complete(
         &mut handle.time,
     ) {
         Ok(value) if !handle.clock_failed.get() => value,
-        _ => return VG_CALLBACK_FAILED,
+        Err(_) if handle.clock_failed.get() => return VG_CALLBACK_FAILED,
+        Err(_) => return VG_INVALID_ARGUMENT,
+        Ok(_) => return VG_CALLBACK_FAILED,
     };
     let mut session = session;
     let proof = match session.create_initiator_key_confirmation() {
