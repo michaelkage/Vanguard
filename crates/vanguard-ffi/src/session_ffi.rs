@@ -582,8 +582,8 @@ pub unsafe extern "C" fn vanguard_session_free(session: *mut VgSession) {
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
-    use rand_core::{RngCore, SeedableRng};
     use rand_chacha::ChaCha20Rng;
+    use rand_core::{RngCore, SeedableRng};
     use std::collections::HashSet;
 
     const ED25519_SPKI_PREFIX: [u8; 12] = [
@@ -646,11 +646,7 @@ mod tests {
         VG_OK
     }
 
-    unsafe extern "C" fn random(
-        context: *mut c_void,
-        output: *mut u8,
-        output_len: usize,
-    ) -> i32 {
+    unsafe extern "C" fn random(context: *mut c_void, output: *mut u8, output_len: usize) -> i32 {
         if context.is_null() || (output_len > 0 && output.is_null()) {
             return VG_NULL_POINTER;
         }
@@ -717,11 +713,7 @@ mod tests {
         let mut pending = ptr::null_mut();
         assert_eq!(
             unsafe {
-                vanguard_session_begin(
-                    &initiator_identity,
-                    &initiator_callbacks,
-                    &mut pending,
-                )
+                vanguard_session_begin(&initiator_identity, &initiator_callbacks, &mut pending)
             },
             VG_OK
         );
