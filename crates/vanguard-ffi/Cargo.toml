@@ -17,3 +17,6 @@ vanguard-protocol = { path = "../vanguard-protocol" }
 vanguard-trust = { path = "../vanguard-trust" }
 vanguard-wire = { path = "../vanguard-wire" }
 vanguard-session = { path = "../vanguard-session" }
+
+[dev-dependencies]
+ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std", "zeroize"] }
