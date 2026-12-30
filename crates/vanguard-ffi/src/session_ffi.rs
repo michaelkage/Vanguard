@@ -3,10 +3,10 @@
 use crate::{VG_BUFFER_TOO_SMALL, VG_CALLBACK_FAILED, VG_INVALID_ARGUMENT, VG_NULL_POINTER, VG_OK};
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use vanguard_session::{
     accept, begin, decode_hello_frame, decode_response_frame, encode_hello_frame,
     encode_response_frame, AuthorTrustPolicy, HandshakeTimePolicy, IdentitySigner,
@@ -354,10 +354,10 @@ pub unsafe extern "C" fn vanguard_session_accept_hello(
         &mut rng,
     ) {
         Ok(value) => value,
-        Err(_) if clock_failed.get() || sign_failed.load(Ordering::Acquire) => return VG_CALLBACK_FAILED,
+        Err(_) if clock_failed.load(Ordering::Acquire) || sign_failed.load(Ordering::Acquire) => return VG_CALLBACK_FAILED,
         Err(_) => return VG_INVALID_ARGUMENT,
     };
-    if clock_failed.get() || sign_failed.get() {
+    if clock_failed.get() || sign_failed.load(Ordering::Acquire) {
         return VG_CALLBACK_FAILED;
     }
     let response = match encode_response_frame(&result.response) {
